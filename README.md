@@ -2,7 +2,7 @@
 
 A Windows PDF reader for studying. Keep a question paper on the left and your notes on the right. Scroll each PDF independently, mark up a passage, and come back to the same page tomorrow.
 
-**[Download Folio 4.1 for Windows x64](https://github.com/Lakshhjain/Folio/releases/download/v4.1/Folio-4.1-Windows.zip)** · [Release notes](https://github.com/Lakshhjain/Folio/releases/tag/v4.1) · [User guide](Readme.txt)
+**[Download Folio 4.1 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.1-Windows.zip)** · [Release notes](https://github.com/Lakshhjain/Folio/releases/tag/v4.1) · [User guide](Readme.txt)
 
 ![Folio comparing practice questions and highlighted digital communication notes in split view](docs/folio.png)
 

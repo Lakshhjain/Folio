@@ -1,6 +1,7 @@
 /work/
 *.exe
 *.zip
+!downloads/*.zip
 *.pdb
 .vs/
 bin/
