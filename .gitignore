@@ -1,0 +1,8 @@
+/work/
+*.exe
+*.zip
+*.pdb
+.vs/
+bin/
+obj/
+*.user
