@@ -2,9 +2,15 @@
 
 A Windows PDF reader for studying. Keep a question paper on the left and your notes on the right. Scroll each PDF independently, mark up a passage, and come back to the same page tomorrow.
 
-**[Download Folio 4.1 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.1-Windows.zip)** · [Release notes](https://github.com/Lakshhjain/Folio/releases/tag/v4.1) · [User guide](Readme.txt)
+**[Download Folio 4.3.1 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.3.1-Windows.zip)** · [Changes](#changes-in-431) · [User guide](Readme.txt)
 
 ![Folio comparing practice questions and highlighted digital communication notes in split view](docs/folio.png)
+
+## Changes in 4.3.1
+
+Press **Ctrl+N** to write notes and manage tasks beside a PDF or image. Hover over the note or checklist to scroll it independently. Slim scrollbars appear when content overflows. Choose **Pop out** to keep your notebook visible while Folio is minimized, then **Dock** to bring it back.
+
+The notebook is shared across tabs and saves automatically. You can also paste a screenshot with **Ctrl+V** to open it in its own tab.
 
 ## Get started
 
@@ -16,7 +22,8 @@ A Windows PDF reader for studying. Keep a question paper on the left and your no
 
 | Action | Shortcut |
 | --- | --- |
-| Open PDFs or a folder | Ctrl+O or Ctrl+Shift+O |
+| Toggle notes and tasks | Ctrl+N |
+| Open files or a folder | Ctrl+O or Ctrl+Shift+O |
 | Toggle split view | Ctrl+Shift+S |
 | Focus the other pane | F6 |
 | Jump to a page | Ctrl+G |
@@ -27,7 +34,7 @@ A Windows PDF reader for studying. Keep a question paper on the left and your no
 
 ## Where notes live
 
-Folio keeps annotations, file paths, and reading positions locally in `%LOCALAPPDATA%\FolioReader`. These files are unencrypted. **Annotations are visible only in Folio.** Sending the original PDF does not include them. Moving or renaming a PDF can break its link to saved notes.
+Folio keeps your notebook, pasted screenshots, annotations, file paths, and reading positions locally in `%LOCALAPPDATA%\FolioReader`. These files are unencrypted. **Annotations are visible only in Folio.** Sending the original PDF does not include them. Moving or renaming a PDF can break its link to saved notes.
 
 To back up your library, close Folio and copy both the original PDFs and the FolioReader folder. Split view lasts for the current session.
 

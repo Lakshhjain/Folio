@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using System;
 using System.IO;
 using System.Drawing;
@@ -7,9 +7,17 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Windows.Data.Pdf;
+using WI=Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 class Engine {
- public PdfDocument pdf;
+ PdfDocument pdf;
+ WI.BitmapDecoder decoder;
+ public bool IsImage {get{return decoder!=null;}}
+ public int Count {get{return IsImage?1:(int)pdf.PageCount;}}
+ public double Ratio(int i){
+ if(IsImage)return (double)decoder.OrientedPixelHeight/decoder.OrientedPixelWidth;
+ using(var p=pdf.GetPage((uint)i))return p.Size.Height/p.Size.Width;
+ }
  [System.Runtime.InteropServices.DllImport("shcore.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,ExactSpelling=true,PreserveSig=false)]
  static extern void CreateRandomAccessStreamOnFile(string path,uint mode,ref Guid iid,[System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.IInspectable)]out object result);
  IRandomAccessStream source;
@@ -18,11 +26,34 @@ class Engine {
  object o;
  CreateRandomAccessStreamOnFile(path,0,ref id,out o);
  source=(IRandomAccessStream)o;
+ if(!path.EndsWith(".pdf",StringComparison.OrdinalIgnoreCase)){
+ var image=WI.BitmapDecoder.CreateAsync(source);
+ while(image.Status==Windows.Foundation.AsyncStatus.Started)await Task.Delay(8);
+ try{decoder=image.GetResults();}finally{image.Close();}
+ return;
+ }
  var op=PdfDocument.LoadFromStreamAsync(source);
  while(op.Status==Windows.Foundation.AsyncStatus.Started)await Task.Delay(8);
  try{pdf=op.GetResults();}finally{op.Close();}
  }
  public async Task<Bitmap> Render(int i,int width){
+ if(IsImage){
+ bool swapped=decoder.OrientedPixelWidth!=decoder.PixelWidth;
+ int h=Math.Max(1,(int)Math.Round(width*Ratio(0)));
+ if((long)width*h>12000000)throw new Exception("Image is too tall.");
+ var transform=new WI.BitmapTransform{ScaledWidth=(uint)(swapped?h:width),ScaledHeight=(uint)(swapped?width:h),InterpolationMode=WI.BitmapInterpolationMode.Fant};
+ var pixels=decoder.GetPixelDataAsync(WI.BitmapPixelFormat.Bgra8,WI.BitmapAlphaMode.Premultiplied,transform,WI.ExifOrientationMode.RespectExifOrientation,WI.ColorManagementMode.DoNotColorManage);
+ while(pixels.Status==Windows.Foundation.AsyncStatus.Started)await Task.Delay(8);
+ byte[] data;
+ try{data=pixels.GetResults().DetachPixelData();}finally{pixels.Close();}
+ if(data.Length!=width*h*4)throw new Exception("Unexpected image size.");
+ var result=new Bitmap(width,h,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+ try{
+ var bits=result.LockBits(new Rectangle(0,0,width,h),System.Drawing.Imaging.ImageLockMode.WriteOnly,result.PixelFormat);
+ try{Marshal.Copy(data,0,bits.Scan0,data.Length);}finally{result.UnlockBits(bits);}
+ return result;
+ }catch{result.Dispose();throw;}
+ }
  using(var p=pdf.GetPage((uint)i))
  using(var s=new InMemoryRandomAccessStream()){
  var opt=new PdfPageRenderOptions{DestinationWidth=(uint)width};
@@ -38,7 +69,7 @@ class Engine {
  using(var a=new MemoryStream(bytes))using(var b=new Bitmap(a))return b.Clone(new Rectangle(0,0,b.Width,b.Height),System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
  }}}
 
- public void Release(){if(pdf!=null&&System.Runtime.InteropServices.Marshal.IsComObject(pdf))System.Runtime.InteropServices.Marshal.ReleaseComObject(pdf);pdf=null;if(source!=null)source.Dispose();}
+ public void Release(){decoder=null;if(pdf!=null&&System.Runtime.InteropServices.Marshal.IsComObject(pdf))System.Runtime.InteropServices.Marshal.ReleaseComObject(pdf);pdf=null;if(source!=null)source.Dispose();}
 }
 public class Book{ public string Group;
  public string FileName,Id=Guid.NewGuid().ToString("N");
@@ -90,7 +121,13 @@ class DarkMenu:ToolStripProfessionalRenderer{
  using(var b=new SolidBrush(e.Item.Selected?Color.FromArgb(63,63,63):e.Item.BackColor))e.Graphics.FillRectangle(b,new Rectangle(Point.Empty,e.Item.Size));}
  protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){e.TextColor=e.Item.BackColor.GetBrightness()>.55?Color.Black:Color.WhiteSmoke;base.OnRenderItemText(e);}
 }
-class Folio:Form{
+public class Notebook{ public string Draft="";
+ private string text="";
+ public string Text{get{return text;}set{text=(value??"").Replace("\r\n","\n").Replace("\n","\r\n");}}
+ public List<NoteTask> Tasks=new List<NoteTask>();
+}
+public class NoteTask{public string Text;public bool Done;}
+partial class Folio:Form,IMessageFilter{
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FolioReader");
  static bool test;
  static string[] args;
@@ -102,12 +139,13 @@ class Folio:Form{
  }catch{if(path.EndsWith(".bak")||!File.Exists(f+".bak"))throw;}
  return new T();
  }
- void Save<T>(string name,T value){
+ bool Save<T>(string name,T value){
  try{
  string f=Path.Combine(root,name+".xml");
  using(var a=File.Create(f+".tmp")){Codec<T>.Instance.Serialize(a,value);a.Flush(true);}
  if(File.Exists(f))File.Replace(f+".tmp",f,f+".bak");else File.Move(f+".tmp",f);
- }catch(Exception ex){MessageBox.Show("Could not save changes. "+ex.Message);}
+ return true;
+ }catch(Exception ex){MessageBox.Show("Could not save changes. "+ex.Message);return false;}
  }
  Session state;
  Book book;
@@ -182,7 +220,7 @@ class Folio:Form{
  IFileDialog FolderDialog(){
  var dialog=(IFileDialog)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")));
  uint flags;dialog.GetOptions(out flags);dialog.SetOptions(flags|0x20u|0x40u|0x800u|0x8u);
- dialog.SetTitle("Add a PDF folder to Folio");dialog.SetOkButtonLabel("Select folder");return dialog;
+ dialog.SetTitle("Add a folder to Folio");dialog.SetOkButtonLabel("Select folder");return dialog;
  }
  void PickFolder(){
  IFileDialog dialog=null;IShellItem item=null;
@@ -197,7 +235,7 @@ class Folio:Form{
  async void Scan(string path){
  try{
  var files=await Task.Run(()=>Directory.EnumerateFiles(path,"*",SearchOption.TopDirectoryOnly)
- .Where(x=>String.Equals(Path.GetExtension(x),".pdf",StringComparison.OrdinalIgnoreCase)).OrderBy(x=>x,StringComparer.CurrentCultureIgnoreCase).ToArray());
+ .Where(Supported).OrderBy(x=>x,StringComparer.CurrentCultureIgnoreCase).ToArray());
  if(IsDisposed)return;
  SaveFolder(path,files);
  }catch(Exception e){if(!IsDisposed)MessageBox.Show(this,e.Message,"Cannot read folder");}
@@ -245,7 +283,7 @@ class Folio:Form{
  }
  Action cancelFileDrag;
  void FileList(Subject g){
- if(g.Files.Count==0){side.Controls.Add(new Label{Text="    No PDFs in this group",Width=226,Height=30,ForeColor=Color.Silver});return;}
+ if(g.Files.Count==0){side.Controls.Add(new Label{Text="    No files in this group",Width=226,Height=30,ForeColor=Color.Silver});return;}
  int rows=Math.Min(10,g.Files.Count),first=0,hot=-1,grabY=0;
  bool scrolling=false;
  var list=new Sheet{Width=224,Height=32*rows,BackColor=side.BackColor,Cursor=Cursors.Hand,AccessibleName=g.Name};
@@ -315,8 +353,34 @@ class Folio:Form{
  int on=1;DwmSetWindowAttribute(d.Handle,20,ref on,4);d.CancelButton=cancel;ok.BackColor=select;d.Controls.AddRange(new Control[]{field,ok,cancel});d.AcceptButton=ok;
  return d.ShowDialog(this)==DialogResult.OK?field.Text.Trim():"";}
  }
+ const string Pictures="*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.gif;*.tif;*.tiff;*.webp";
+ const string FileFilter="PDFs and images|*.pdf;"+Pictures+"|Images|"+Pictures+"|PDF documents|*.pdf";
+ static bool Supported(string path){
+ string ext=Path.GetExtension(path);
+ return ext.Length>1&&(ext.Equals(".pdf",StringComparison.OrdinalIgnoreCase)||Pictures.Split(';').Contains("*"+ext,StringComparer.OrdinalIgnoreCase));
+ }
+ void PasteFiles(IDataObject data){
+ if(data==null)return;
+ if(data.GetDataPresent(DataFormats.FileDrop)){
+ var paths=(string[])data.GetData(DataFormats.FileDrop);
+ var files=paths.Where(File.Exists).Where(Supported).ToArray();
+ foreach(string folder in paths.Where(Directory.Exists))Scan(folder);
+ if(files.Length>0){Import(files,null);return;}
+ if(paths.Any(Directory.Exists))return;
+ }
+ var stream=data.GetData("PNG") as Stream;
+ if(stream!=null&&stream.CanSeek)stream.Position=0;
+ using(var image=stream!=null?Image.FromStream(stream):data.GetData(DataFormats.Bitmap) as Image){
+ if(image==null){MessageBox.Show(this,"Copy an image, PDF or folder first.","Folio");return;}
+ string folder=Path.Combine(root,"Pasted");
+ Directory.CreateDirectory(folder);
+ string file=Path.Combine(folder,"Paste "+DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss-fff")+".png");
+ using(var output=new FileStream(file,FileMode.CreateNew,FileAccess.Write))image.Save(output,System.Drawing.Imaging.ImageFormat.Png);
+ Import(new[]{file},null);
+ }
+ }
  void Pick(Subject g){
- using(var d=new OpenFileDialog{Filter="PDF documents|*.pdf",Multiselect=true}){
+ using(var d=new OpenFileDialog{Filter=FileFilter,Multiselect=true}){
  if(d.ShowDialog(this)!=DialogResult.OK)return;
  if(g==null){Import(d.FileNames,null);return;}
  foreach(var file in d.FileNames){
@@ -328,7 +392,7 @@ class Folio:Form{
  }
  void Import(IEnumerable<string> paths,Subject g){
  string first=null;
- foreach(string path in paths.Where(x=>x.EndsWith(".pdf",StringComparison.OrdinalIgnoreCase))){
+ foreach(string path in paths.Where(Supported)){
  string f=Path.GetFullPath(path);
  var b=state.Books.Find(x=>String.Equals(x.FileName,f,StringComparison.OrdinalIgnoreCase));
  if(b==null){b=new Book{FileName=f};state.Books.Add(b);}
@@ -388,7 +452,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  Item(m,"Rename",()=>{var s=Ask("Rename subject",g.Name);if(s!="")g.Name=s;Bars();Persist();});
  var remove=new ToolStripMenuItem("Remove from subject");m.Items.Add(remove);remove.DropDown.BackColor=bar;remove.DropDown.ForeColor=ForeColor;remove.DropDown.Renderer=m.Renderer;
  foreach(var id in g.Files)remove.DropDownItems.Add(FindBook(id).Title,null,delegate{g.Files.Remove(id);if(FindBook(id).Group==g.Id)FindBook(id).Group=null;Bars();Persist();});
- Item(m,"Delete group",()=>{if(MessageBox.Show("Delete group "+g.Name+"? PDFs and notes will remain.","Folio",MessageBoxButtons.YesNo)==DialogResult.Yes){foreach(string id in g.Files)if(FindBook(id).Group==g.Id)FindBook(id).Group=null;state.Groups.Remove(g);Bars();Persist();}});
+ Item(m,"Delete group",()=>{if(MessageBox.Show("Delete group "+g.Name+"? Files and notes will remain.","Folio",MessageBoxButtons.YesNo)==DialogResult.Yes){foreach(string id in g.Files)if(FindBook(id).Group==g.Id)FindBook(id).Group=null;state.Groups.Remove(g);Bars();Persist();}});
  }));more.Tag=g;side.Controls.Add(more);side.SetFlowBreak(more,true);if(g==expanded)FileList(g);
  }
  if(!test){
@@ -740,6 +804,14 @@ Item(m,"Add PDFs…",()=>Pick(g));
  }
  ReleaseCapture();SendMessage(Handle,0xA1,(IntPtr)2,IntPtr.Zero);
  }
+ protected override CreateParams CreateParams{
+ get{
+ var cp=base.CreateParams;
+ // Keep native taskbar minimize support with the custom title bar.
+ const int WS_MINIMIZEBOX=0x20000,WS_SYSMENU=0x80000;
+ if(FormBorderStyle==FormBorderStyle.None)cp.Style|=WS_MINIMIZEBOX|WS_SYSMENU;
+ return cp;
+ }}
  protected override void WndProc(ref Message m){
  base.WndProc(ref m);
  if(m.Msg!=0x84||WindowState!=FormWindowState.Normal)return;
@@ -760,27 +832,38 @@ Item(m,"Add PDFs…",()=>Pick(g));
  }
  void InitChrome(){
  var top=new Panel{Dock=DockStyle.Top,Height=49,BackColor=dark};
- var menu=IconButton("\uE700","Show or hide subjects",()=>{side.Visible=state.Sidebar=!state.Sidebar;Later();});
- var add=IconButton("\uE710","Open PDFs  (Ctrl+O)",()=>Pick(null));
+ var menu=IconButton("\uE700","Show or hide subjects",()=>{
+ bool show=!side.Visible;
+ if(show&&noteDock.Visible&&ClientSize.Width-Padding.Horizontal<side.Width+567){
+ if(!FlushNotes())return;
+ ShowDock(false);
+ }
+ side.Visible=state.Sidebar=show;Later();
+ });
+ var add=IconButton("\uE710","Open PDFs or images  (Ctrl+O)",()=>Pick(null));
  var prev=IconButton("\uE76B","Scroll tabs left",()=>Shift(-1));
  var next=IconButton("\uE76C","Scroll tabs right",()=>Shift(1));
  Button list=null;list=IconButton("\uE70D","All open tabs",()=>ShowOptions(list,m=>{
  Item(m,"Group all tabs",()=>NewSubject(true));
  foreach(string id in state.Tabs)Item(m,Path.GetFileName(FindBook(id).FileName).Replace("&","&&"),()=>Switch(id));}));
  splitButton=Btn("Split",68,ChooseSplit);splitButton.Top=5;splitButton.BackColor=Color.FromArgb(38,38,38);splitButton.ForeColor=accent;
- tip.SetToolTip(splitButton,"Read two PDFs side by side  (Ctrl+Shift+S)");
- top.Controls.AddRange(new Control[]{strip,menu,add,prev,next,list,splitButton});
+ tip.SetToolTip(splitButton,"Read two files side by side  (Ctrl+Shift+S)");
+ notesButton=Btn("Notes",72,ToggleNotes);notesButton.Top=5;notesButton.ForeColor=accent;notesButton.BackColor=splitButton.BackColor;
+ tip.SetToolTip(notesButton,"Notes and to-do list  (Ctrl+N)");
+ top.Controls.AddRange(new Control[]{strip,menu,add,prev,next,list,splitButton,notesButton});
  foreach(Button b in new[]{menu,add,prev,next,list}){b.BackColor=dark;b.Top=5;}
- top.Resize+=delegate{menu.Left=5;prev.Left=47;next.Left=top.Width-351;add.Left=top.Width-311;list.Left=top.Width-271;splitButton.Left=top.Width-229;strip.SetBounds(90,0,Math.Max(1,top.Width-444),top.Height);};
+ top.Resize+=delegate{menu.Left=5;prev.Left=47;next.Left=top.Width-429;add.Left=top.Width-389;list.Left=top.Width-349;splitButton.Left=top.Width-307;notesButton.Left=top.Width-233;strip.SetBounds(90,0,Math.Max(1,top.Width-522),top.Height);};
  Caption(top);InitStrip();
  side.Dock=DockStyle.Left;side.Width=266;side.BackColor=Color.FromArgb(21,21,21);side.Padding=new Padding(10,12,0,0);side.AutoScroll=true;side.Visible=state.Sidebar;
  tools.Dock=DockStyle.Top;tools.Height=54;tools.BackColor=bar;tools.WrapContents=false;
  
  panes=new SplitContainer{Dock=DockStyle.Fill,Panel2Collapsed=true,SplitterWidth=6,BackColor=Color.FromArgb(64,68,73),TabStop=false};
  AttachReader(panes.Panel1);
- Controls.AddRange(new Control[]{panes,side,tools,top});
+ Controls.AddRange(new Control[]{panes,noteDivider,noteDock,side,tools,top});
+ side.VisibleChanged+=delegate{FitNotes();};
+ Resize+=delegate{FitNotes();};
  panes.Panel1MinSize=140;panes.Panel2MinSize=140;
- var open=Tool("Open PDF",100,()=>Pick(null));open.ForeColor=accent;open.Font=bold;
+ var open=Tool("Open file",100,()=>Pick(null));open.ForeColor=accent;open.Font=bold;
  string[] labels={"Hand","Pen","Highlight","Erase","Text"};
  string[] glyphs={"\uE7C9","\uED63","\uE7E6","\uE75C","\uE8D2"};
  for(int i=0;i<5;i++){int j=i;modes[i]=Tool(labels[i],i==2?100:76,()=>SetMode(j));tip.SetToolTip(modes[i],i==2?"Highlight · Hold Shift for a straight line":labels[i]);}
@@ -877,7 +960,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  if(SplitOn){EndSplit(state.Current);return;}
  if(book==null){Pick(null);return;}
  ShowOptions(splitButton,m=>{
- Item(m,"Browse for another PDF...",BrowseSecond);
+ Item(m,"Browse for another file...",BrowseSecond);
  foreach(string id in state.Tabs)if(id!=book.Id){
  var b=FindBook(id);Item(m,Path.GetFileName(b.FileName).Replace("&","&&"),()=>StartSplit(id));
  m.Items[m.Items.Count-1].ToolTipText=b.FileName;
@@ -885,11 +968,11 @@ Item(m,"Add PDFs…",()=>Pick(g));
  });
  }
  void BrowseSecond(){
- using(var d=new OpenFileDialog{Filter="PDF documents|*.pdf",Title="Open beside current PDF"}){
+ using(var d=new OpenFileDialog{Filter=FileFilter,Title="Open beside current file"}){
  if(d.ShowDialog(this)!=DialogResult.OK)return;
  var b=state.Books.Find(x=>String.Equals(x.FileName,d.FileName,StringComparison.OrdinalIgnoreCase));
  if(b==null){b=new Book{FileName=d.FileName};state.Books.Add(b);}
- if(b==Active.book){MessageBox.Show(this,"Choose a different PDF for the other pane.","Folio");return;}
+ if(b==Active.book){MessageBox.Show(this,"Choose a different file for the other pane.","Folio");return;}
  StartSplit(b.Id);
  }}
  void StartSplit(string id){
@@ -900,7 +983,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  if(!SplitOn){
  panes.Panel2Collapsed=false;panes.SplitterDistance=Math.Max(1,(panes.ClientSize.Width-panes.SplitterWidth)/2);
  splitButton.Text="Unsplit";splitButton.BackColor=select;
- tip.SetToolTip(splitButton,"Return to the focused PDF  (Ctrl+Shift+S)");
+ tip.SetToolTip(splitButton,"Return to the focused file  (Ctrl+Shift+S)");
  }
  var other=Active==this?partner:this;
  if(other.book==null||other.book.Id!=id)other.LoadDocument(id);
@@ -910,7 +993,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  if(!SplitOn)return;
  selected=null;partner.Finish();partner.LoadDocument(null);panes.Panel2Collapsed=true;
  splitButton.Text="Split";splitButton.BackColor=Color.FromArgb(38,38,38);
- tip.SetToolTip(splitButton,"Read two PDFs side by side  (Ctrl+Shift+S)");
+ tip.SetToolTip(splitButton,"Read two files side by side  (Ctrl+Shift+S)");
  UpdateTitle();Switch(keep);UpdateToolbar();canvas.Focus();
  }
  void Switch(string id){
@@ -940,18 +1023,24 @@ Item(m,"Add PDFs…",()=>Pick(g));
  try{
  await next.Open(book.FileName);
  if(token!=version){next.Release();return;}
- count=(int)next.pdf.PageCount;if(count==0)throw new Exception("No pages.");
+ count=next.Count;if(count==0)throw new Exception("No pages.");
  engine=next;message="";RefreshView();
- }catch(Exception ex){next.Release();if(token==version){message="Unable to open PDF.   "+ex.Message;canvas.Invalidate();}}
+ }catch(Exception ex){next.Release();if(token==version){message="Unable to open file.   "+ex.Message;canvas.Invalidate();}}
  }
  async void Retire(Engine e){while(runningEngine==e)await Task.Delay(25);e.Release();}
 
- int PageWidth{get{return Math.Max(90,(int)(Math.Min(980,(canvas.Width-36)/book.Cols)*book.Zoom));}}
+ int PageWidth{get{
+ if(engine!=null&&engine.IsImage){
+ double r=engine.Ratio(0);
+ double fit=Math.Min(canvas.Width-36,(canvas.Height-28)*(Sideways?r:1/r));
+ return Math.Max(1,(int)(fit*book.Zoom));
+ }
+ return Math.Max(90,(int)(Math.Min(980,(canvas.Width-36)/book.Cols)*book.Zoom));}}
  Dictionary<int,double> ratio=new Dictionary<int,double>();
  int HeightOf(int i){
  if(i>=count)return 0;
  double r;
- if(!ratio.TryGetValue(i,out r))using(var p=engine.pdf.GetPage((uint)i)){r=p.Size.Height/p.Size.Width;ratio[i]=r;}
+ if(!ratio.TryGetValue(i,out r))ratio[i]=r=engine.Ratio(i);
  return Math.Max(1,(int)(PageWidth*(Sideways?1/r:r)));
  }
  int Row(int i){return 14+Math.Max(HeightOf(i),book.Cols==2?HeightOf(i+1):0);}
@@ -967,6 +1056,11 @@ Item(m,"Add PDFs…",()=>Pick(g));
  rail.Visible=true;rail.Invalidate();PreviewMarker(new Point(-100000,-100000));
  int w=PageWidth,cols=book.Cols,left=(canvas.Width-cols*(w+12)+12)/2-(int)(book.Pan*Overflow);
  int y=14-(int)(book.Offset*Row(book.Page));
+ if(engine.IsImage){
+ int h=HeightOf(0);
+ y=h+28<=canvas.Height?(canvas.Height-h)/2:Math.Max(y,canvas.Height-h-14);
+ book.Offset=Math.Max(0,14-y)/(float)Row(0);
+ }
  var visible=new List<Tile>();
  for(int i=book.Page;i<count&&y<canvas.Height&&visible.Count<8;i+=cols){
  for(int j=0;j<cols&&i+j<count;j++){
@@ -1101,8 +1195,8 @@ Item(m,"Add PDFs…",()=>Pick(g));
  if(engine==null){
  var box=canvas.ClientRectangle;box.Inflate(-25,-12);
  using(var f=new Font("Segoe UI Semibold",19))
- TextRenderer.DrawText(a,book==null?"Drop PDFs here":message,f,box,accent,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak);
- if(book==null){box.Y+=44;TextRenderer.DrawText(a,"Ctrl + O to open   ·   Drag one tab onto another to group them",Font,box,Color.Silver,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);}
+ TextRenderer.DrawText(a,book==null?"Drop PDFs or images here":message,f,box,accent,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak);
+ if(book==null){box.Y+=44;TextRenderer.DrawText(a,"Ctrl + V to paste    /    Ctrl + O to open   ·   Drag one tab onto another to group them",Font,box,Color.Silver,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);}
  return;}
  foreach(var t in tiles){
  a.FillRectangle(Brushes.White,t.Box);
@@ -1176,7 +1270,15 @@ Item(m,"Add PDFs…",()=>Pick(g));
  }
 
  protected override bool ProcessCmdKey(ref Message msg,Keys k){
- if(k==(Keys.Control|Keys.Shift|Keys.S))ChooseSplit();
+ if(k==(Keys.Control|Keys.N)){ToggleNotes();return true;}
+ if(noteDock.ContainsFocus){
+ if(k==Keys.Escape){Active.canvas.Focus();return true;}
+ return base.ProcessCmdKey(ref msg,k);
+ }
+ if(k==(Keys.Control|Keys.V)&&!page.Focused){
+ try{PasteFiles(Clipboard.GetDataObject());}catch(Exception ex){MessageBox.Show(this,ex.Message,"Unable to paste");}
+ }
+ else if(k==(Keys.Control|Keys.Shift|Keys.S))ChooseSplit();
  else if(k==Keys.F6&&SplitOn){ActivatePane(Active==this?partner:this);Active.canvas.Focus();}
  else if(k==Keys.Escape&&cancelFileDrag!=null)cancelFileDrag();
  else if(k==Keys.Escape&&moving){CancelMove();strip.Capture=false;}
@@ -1225,8 +1327,9 @@ Item(m,"Add PDFs…",()=>Pick(g));
  WireReader();SetMode(0);delay.Tick+=delegate{Persist();};
  AllowDrop=true;DragEnter+=(s,e)=>{if(e.Data.GetDataPresent(DataFormats.FileDrop))e.Effect=DragDropEffects.Copy;};
  DragDrop+=(s,e)=>{var paths=(string[])e.Data.GetData(DataFormats.FileDrop);foreach(var folder in paths.Where(Directory.Exists))Scan(folder);Import(paths.Where(File.Exists),null);};
- FormClosing+=delegate{Finish();if(partner!=null)partner.Finish();Persist();};
- Shown+=delegate{canvas.Focus();if(test)Check();else if(args.Any(x=>x.EndsWith(".pdf",StringComparison.OrdinalIgnoreCase)))Import(args,null);else Switch(state.Current);};
+ FormClosing+=(s,e)=>{if(!FlushNotes()){e.Cancel=true;return;}Finish();if(partner!=null)partner.Finish();Persist();};
+ FormClosed+=delegate{noteTimer.Dispose();if(noteWindow!=null)noteWindow.Dispose();};
+ Shown+=delegate{canvas.Focus();if(test)Check();else if(args.Any(Supported))Import(args,null);else Switch(state.Current);};
  }
  async Task Ready(){
  for(int i=0;i<400;i++){if(tiles.Any(t=>t.Failed))throw new Exception(status.Text);if(engine!=null&&!rendering&&tiles.Count>0&&tiles.All(t=>t.Image!=null))return;await Task.Delay(25);}
@@ -1241,7 +1344,78 @@ Item(m,"Add PDFs…",()=>Pick(g));
  }
  async void Check(){
  try{
+ #if TEST
+ if(args.Contains("--wheel")){
+ Import(new[]{Path.GetFullPath("work/Signals in time.pdf")},null);await Ready();
+ ToggleNotes();
+ editor.Text=string.Join("\r\n",Enumerable.Range(1,80).Select(i=>"Lecture note "+i));
+ for(int i=1;i<=30;i++){draft.Text="Practice question "+i;AddTask();}
+ foreach(bool floating in new[]{false,true}){
+ if(floating)MoveNotes();
+ await Task.Delay(150);
+ editor.Focus();editor.Select(0,0);noteRail.Go(0);taskRail.Go(0);
+ var start=book.Offset;bool hadFocus=editor.Focused;
+ for(int i=0;i<4;i++)RouteWheel(editor,-30);
+ if(FirstLine()<=0||taskRows.Top!=0)throw new Exception("Note wheel "+FirstLine());
+ int line=FirstLine();
+ RouteWheel(taskRows.Controls[29].Controls.OfType<CheckBox>().First(),-120);
+ if(taskRows.Top>=0||FirstLine()!=line||book.Offset!=start||editor.Focused!=hadFocus)throw new Exception("Task wheel");
+ using(var pic=new Bitmap(notePanel.Width,notePanel.Height)){notePanel.DrawToBitmap(pic,notePanel.ClientRectangle);pic.Save("work/wheel"+floating+".png");}
+ noteRail.Go(int.MaxValue);taskRail.Go(int.MaxValue);
+ if(FirstLine()+VisibleLines()<80||taskRows.Bottom!=taskViewport.Height)throw new Exception("Bottom "+FirstLine()+" "+VisibleLines());
+ RouteWheel(draft,120);if(taskRows.Bottom<=taskViewport.Height)throw new Exception("Draft wheel");
+ taskRows.Controls[29].Controls.OfType<CheckBox>().First().Select();
+ if(taskRows.Top+taskRows.Controls[29].Top<0)throw new Exception("Keyboard reveal");
+ Log("Wheel OK floating="+floating);
+ }
+ MoveNotes();Close();return;
+ }
+ if(args.Contains("--notes")){
+ Import(new[]{Path.GetFullPath("work/Signals in time.pdf")},null);await Ready();
+ ToggleNotes();
+ editor.Text="Sampling theorem\r\n\r\nReview the worked example on page 2.\r\nCompare the original and sampled waveforms.";
+ draft.Text="Review lecture notes";AddTask();draft.Text="Solve questions 4 and 5";AddTask();
+ taskRows.Controls[1].Controls.OfType<CheckBox>().First().Checked=true;
+ await Task.Delay(600);
+ var copy=Read<Notebook>("notebook");
+ if(copy.Text!=editor.Text||copy.Tasks.Count!=2||!copy.Tasks[0].Done)throw new Exception("Save");
+ await Ready();
+ using(var pic=new Bitmap(Width,Height)){DrawToBitmap(pic,new Rectangle(0,0,Width,Height));pic.Save("work/notes43.png");}
+ MoveNotes();await Task.Delay(150);
+ if(editor.FindForm()!=noteWindow||noteDock.Visible)throw new Exception("Pop");
+ if((GetWindowLong(Handle,-16)&0x20000)==0)throw new Exception("Style");
+ SendMessage(Handle,0x112,(IntPtr)0xf020,IntPtr.Zero);await Task.Delay(200);
+ if(WindowState!=FormWindowState.Minimized||!noteWindow.Visible||noteWindow.WindowState==FormWindowState.Minimized)throw new Exception("Minimize");
+ SendMessage(Handle,0x112,(IntPtr)0xf120,IntPtr.Zero);await Task.Delay(200);
+ if(WindowState==FormWindowState.Minimized)throw new Exception("Restore");
+ MoveNotes();WindowState=FormWindowState.Normal;Size=new Size(720,460);await Task.Delay(200);
+ if(editor.FindForm()!=this||!noteDock.Visible||panes.Width<280)throw new Exception("Dock");
+ MoveNotes();noteWindow.Close();ToggleNotes();
+ if(editor.Text!=copy.Text||!editor.Visible)throw new Exception("Reopen");
+ Log("Notes save, tasks, pop, minimize, restore, compact, reopen OK");Close();return;
+ }
+ #endif
  if(args.Contains("--max")&&WindowState!=FormWindowState.Maximized)throw new Exception("Maximize failed");
+ if(args.Contains("--image-resume")){
+ Switch(state.Current);await Ready();
+ if(state.Tabs.Count!=4||!engine.IsImage||!book.FileName.Contains("Pasted"))throw new Exception("Restart image");
+ Switch(state.Tabs[2]);await Ready();ZoomBy(3);await Ready();ScrollBy(4000);
+ if(Math.Abs(tiles[0].Box.Bottom-canvas.Height+14)>1)throw new Exception("Scroll image");
+ ZoomBy(0);await Ready();if(tiles[0].Box.Top<13)throw new Exception("Fit image");
+ Log("Pasted images restart, scroll and fit OK");Close();return;}
+ if(args.Contains("--images")){
+ var files=new DataObject();files.SetData(DataFormats.FileDrop,new[]{Path.GetFullPath("Folio-Split.png"),Path.GetFullPath("work/test.pdf")});
+ PasteFiles(files);await Ready();
+ if(!engine.IsImage||count!=1||state.Tabs.Count!=2)throw new Exception("File paste");
+ Turn(1);await Ready();ZoomBy(1.15f);await Ready();
+ Switch(state.Tabs[1]);await Ready();if(engine.IsImage)throw new Exception("PDF");
+ var shot=new DataObject();shot.SetData(DataFormats.Bitmap,new Bitmap(160,300));
+ PasteFiles(shot);await Ready();
+ if(!File.Exists(book.FileName)||tiles[0].Image.Height<=tiles[0].Image.Width)throw new Exception("Screenshot");
+ var png=new DataObject();png.SetData("PNG",new MemoryStream(File.ReadAllBytes("Folio-Library.png")));
+ PasteFiles(png);await Ready();Persist();
+ if(Read<Session>("session").Tabs.Count!=4)throw new Exception("Session");
+ Log("Images, rotate, zoom, PDF, bitmap and PNG paste, session OK");Close();return;}
  if(args.Contains("--resume")){
  Switch(state.Current);await Ready();
  if(state.Tabs.Count!=20||tiles[0].Ink.Count!=1||book.Cols!=2||book.Offset<=0||state.Groups[0].Files.Count!=20)throw new Exception("Restart failure");
@@ -1381,6 +1555,9 @@ Item(m,"Add PDFs…",()=>Pick(g));
  Close();
  }
  void Log(string s){File.AppendAllText("work/results",s+" "+System.Diagnostics.Process.GetCurrentProcess().WorkingSet64/1048576+" MiB\r\n");}
+ #if TEST
+ [DllImport("user32.dll")]static extern int GetWindowLong(IntPtr h,int index);
+ #endif
  [System.Runtime.InteropServices.DllImport("user32.dll")]static extern bool SetProcessDPIAware();
  [STAThread]static void Main(string[] input){
  args=input;test=false;
@@ -1389,9 +1566,239 @@ Item(m,"Add PDFs…",()=>Pick(g));
  #endif
  if(test)root=Path.GetFullPath("work/trial"+Guid.Parse(input[1]).ToString("N"));
  using(var mutex=new System.Threading.Mutex(false,test?Guid.NewGuid().ToString():"Local\\FolioReaderSingle")){
- if(!mutex.WaitOne(0)){MessageBox.Show("Folio is already open. Drop the PDFs into its window.");return;}
+ if(!mutex.WaitOne(0)){MessageBox.Show("Folio is already open. Drop the files into its window.");return;}
  SetProcessDPIAware();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
  try{Application.Run(new Folio());}catch(Exception e){if(test)File.AppendAllText("work/results",e.ToString());else MessageBox.Show(e.Message);}
  }}
 }
 
+
+partial class Folio{
+ readonly Panel noteDock=new Panel{Dock=DockStyle.Right,Width=330,Visible=false};
+ readonly Splitter noteDivider=new Splitter{Dock=DockStyle.Right,Width=5,Visible=false,MinSize=274,MinExtra=288,BackColor=Color.FromArgb(60,65,73)};
+ readonly Timer noteTimer=new Timer{Interval=450};
+ readonly Color paper=Color.FromArgb(24,26,30),ink=Color.FromArgb(235,238,243);
+ Notebook notebook;
+ Panel notePanel,taskRows,taskViewport;
+ NoteRail noteRail,taskRail;
+ const int TaskHeight=37;
+ // The editor works in wrapped lines. The checklist moves in pixels.
+ int FirstLine(){return (int)SendMessage(editor.Handle,0xCE,IntPtr.Zero,IntPtr.Zero);}
+ int LineCount(){return (int)SendMessage(editor.Handle,0xBA,IntPtr.Zero,IntPtr.Zero);}
+ int VisibleLines(){
+ // The Windows edit control rounds line spacing differently from Font.Height.
+ int second=editor.GetFirstCharIndexFromLine(1);
+ int pitch=second<0?0:editor.GetPositionFromCharIndex(second).Y-editor.GetPositionFromCharIndex(0).Y;
+ return Math.Max(1,editor.ClientSize.Height/(pitch>0?pitch:editor.Font.Height));
+ }
+ void ScrollEditor(int line){
+ SendMessage(editor.Handle,0xB6,IntPtr.Zero,(IntPtr)(line-FirstLine()));
+ noteRail.Invalidate();
+ }
+ void LayoutTasks(){
+ taskRows.Size=new Size(taskViewport.ClientSize.Width,6+TaskHeight*taskRows.Controls.Count);
+ taskRail.Go(-taskRows.Top);
+ }
+ void RevealTask(Control row){
+ if(row.Top+taskRows.Top<0)taskRail.Go(row.Top);
+ else if(row.Bottom+taskRows.Top>taskViewport.Height)taskRail.Go(row.Bottom-taskViewport.Height);
+ }
+ [DllImport("user32.dll")]static extern IntPtr WindowFromPoint(Point point);
+ bool IMessageFilter.PreFilterMessage(ref Message m){
+ if(m.Msg!=0x20A||!notePanel.Visible||!notePanel.Enabled)return false;
+ var point=new Point(unchecked((int)m.LParam.ToInt64()));
+ var target=Control.FromChildHandle(WindowFromPoint(point));
+ return RouteWheel(target,unchecked((short)(m.WParam.ToInt64()>>16)));
+ }
+ bool RouteWheel(Control target,int delta){
+ if(target==null||!notePanel.Contains(target))return false;
+ var list=taskSection;
+ if(target==list||list.Contains(target))taskRail.Wheel(delta,TaskHeight);
+ else noteRail.Wheel(delta,1);
+ return true;
+ }
+ sealed class NoteRail:Sheet{
+ readonly Func<int> total,page,position;
+ readonly Action<int> move;
+ int grab;
+ double remainder;
+ bool hot;
+ public NoteRail(string name,Func<int> extent,Func<int> visible,Func<int> offset,Action<int> scroll){
+ total=extent;page=visible;position=offset;move=scroll;
+ AccessibleName=name;AccessibleRole=AccessibleRole.ScrollBar;
+ Dock=DockStyle.Right;Width=18;TabStop=false;SetStyle(ControlStyles.Selectable,false);
+ }
+ int Max{get{return Math.Max(0,total()-page());}}
+ int Length{get{return Math.Min(Math.Max(1,Height-8),Math.Max(28,(int)(Height*(double)page()/Math.Max(1,total()))));}}
+ int TopY{get{return (int)Math.Round((Height-Length)*(double)position()/Math.Max(1,Max));}}
+ public void Go(int value){
+ int n=Math.Max(0,Math.Min(Max,value));if(n!=position())move(n);Invalidate();
+ }
+ public void Wheel(int delta,int unit){
+ int lines=SystemInformation.MouseWheelScrollLines;
+ if(Math.Sign(delta)==Math.Sign(remainder))remainder=0;
+ remainder-=delta*(lines<0?page():(double)lines*unit)/120;
+ int step=(int)remainder;remainder-=step;
+ if(step!=0)Go(position()+step);
+ }
+ protected override void OnPaint(PaintEventArgs e){
+ base.OnPaint(e);if(Max==0||Height<10)return;
+ var g=e.Graphics;g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+ int w=hot||Capture?10:6;
+ if(hot||Capture)Round(g,new Rectangle(4,0,10,Height),Color.FromArgb(43,49,58),10);
+ Round(g,new Rectangle((Width-w)/2,TopY,w,Length),Capture?Color.FromArgb(142,199,255):hot?Color.FromArgb(172,190,212):Color.FromArgb(112,128,148),Math.Min(w,Length));
+ }
+ protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hot=true;Invalidate();}
+ protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hot=false;Invalidate();}
+ protected override void OnMouseDown(MouseEventArgs e){
+ if(e.Button!=MouseButtons.Left||Max==0){Capture=false;return;}
+ grab=e.Y-TopY;
+ if(grab<0||grab>=Length){Capture=false;Go(position()+(grab<0?-page():page()));}
+ else Capture=true;
+ Invalidate();
+ }
+ protected override void OnMouseMove(MouseEventArgs e){
+ if(Capture&&e.Button==MouseButtons.Left)Go((int)Math.Round((e.Y-grab)*(double)Max/Math.Max(1,Height-Length)));
+ }
+ protected override void OnMouseUp(MouseEventArgs e){Capture=false;Invalidate();}
+ }
+ Panel taskSection;
+ TextBox editor,draft;
+ Button notesButton,pop;
+ Label savedNote,taskTitle;
+ Form noteWindow;
+ bool dirtyNotes;
+ void FitNotes(){
+ if(!noteDock.Visible||WindowState==FormWindowState.Minimized)return;
+ int limit=ClientSize.Width-Padding.Horizontal-293;
+ side.Visible=state.Sidebar&&limit>=side.Width+274;
+ noteDock.Width=Math.Max(274,Math.Min(noteDock.Width,limit-(side.Visible?side.Width:0)));
+ }
+ void ChangeNotes(){
+ dirtyNotes=true;savedNote.Text="Saving...";
+ noteTimer.Stop();noteTimer.Start();
+ }
+ bool FlushNotes(){
+ noteTimer.Stop();
+ if(!dirtyNotes)return true;
+ dirtyNotes=!Save("notebook",notebook);
+ savedNote.Text=dirtyNotes?"Unsaved":"Saved locally";
+ return !dirtyNotes;
+ }
+ Button NoteButton(string text,int width,Action action){
+ var b=new Button{Text=text,FlatStyle=FlatStyle.Flat,ForeColor=accent,BackColor=paper,Width=width,Dock=DockStyle.Right,Cursor=Cursors.Hand,Font=bold};
+ b.FlatAppearance.BorderSize=0;b.FlatAppearance.MouseOverBackColor=select;
+ b.Click+=delegate{action();};return b;
+ }
+ Label NoteLabel(string text){
+ return new Label{Dock=DockStyle.Fill,Text=text,Font=bold,TextAlign=ContentAlignment.MiddleLeft,ForeColor=ink};
+ }
+ TextBox NoteField(string name,string text){
+ return new TextBox{AccessibleName=name,Text=text,BackColor=paper,ForeColor=ink,BorderStyle=BorderStyle.None,Dock=DockStyle.Fill,MaxLength=0};
+ }
+ void CountTasks(){
+ taskTitle.Text="To-do   "+notebook.Tasks.Count(t=>t.Done)+" / "+notebook.Tasks.Count;
+ }
+ void TaskRow(NoteTask task){
+ var row=new Panel{Dock=DockStyle.Top,Height=TaskHeight,Padding=new Padding(0,4,0,4)};
+ row.Enter+=delegate{RevealTask(row);};
+ var check=new CheckBox{Dock=DockStyle.Left,Width=26,Checked=task.Done,AccessibleName="Complete "+task.Text};
+ var field=NoteField("Edit task",task.Text);
+ var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,5,0,0)};
+ body.Controls.Add(field);
+ field.ForeColor=task.Done?Color.DarkGray:ink;
+ field.TextChanged+=delegate{task.Text=field.Text;check.AccessibleName="Complete "+task.Text;ChangeNotes();};
+ check.CheckedChanged+=delegate{task.Done=check.Checked;field.ForeColor=task.Done?Color.DarkGray:ink;CountTasks();ChangeNotes();};
+ var remove=NoteButton("×",30,()=>{
+ if(MessageBox.Show(row.FindForm(),"Remove this task?","Folio",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+ notebook.Tasks.Remove(task);row.Dispose();LayoutTasks();CountTasks();ChangeNotes();
+ });
+ remove.AccessibleName="Remove task";remove.ForeColor=Color.Silver;
+ row.Controls.AddRange(new Control[]{body,check,remove});taskRows.Controls.Add(row);row.BringToFront();
+ }
+ void AddTask(){
+ if(draft.Text.Trim().Length>0){
+ var task=new NoteTask{Text=draft.Text.Trim()};
+ notebook.Tasks.Add(task);TaskRow(task);draft.Clear();CountTasks();ChangeNotes();
+ LayoutTasks();RevealTask(taskRows.Controls[0]);
+ }
+ draft.Focus();
+ }
+ void BuildNotes(){
+ notePanel=new Panel{Dock=DockStyle.Fill,BackColor=paper,Padding=new Padding(14,6,14,6),Font=Font};
+ var header=new Panel{Dock=DockStyle.Top,Height=40};
+ var close=NoteButton("×",30,()=>{if(noteWindow!=null)noteWindow.Close();else ToggleNotes();});
+ close.AccessibleName="Close notes";
+ pop=NoteButton("Pop out",78,MoveNotes);
+ header.Controls.AddRange(new Control[]{NoteLabel("Notes"),pop,close});
+ var sections=new SplitContainer{Size=new Size(300,420),Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,SplitterDistance=226,SplitterWidth=5,BackColor=Color.FromArgb(52,56,63),Panel1MinSize=60,Panel2MinSize=115,TabStop=false};
+ taskSection=sections.Panel2;
+ sections.Panel1.BackColor=sections.Panel2.BackColor=paper;
+ sections.Panel1.Padding=new Padding(2,9,2,8);
+ editor=NoteField("Notes",notebook.Text);editor.Multiline=true;editor.AcceptsReturn=true;
+ editor.Font=new Font("Segoe UI",16,GraphicsUnit.Pixel);
+ editor.Select(0,0);
+ noteRail=new NoteRail("Scroll notes",LineCount,VisibleLines,FirstLine,ScrollEditor);
+ editor.TextChanged+=delegate{notebook.Text=editor.Text;ChangeNotes();noteRail.Invalidate();};
+ editor.Resize+=delegate{noteRail.Invalidate();};
+ editor.KeyUp+=delegate{noteRail.Invalidate();};
+ editor.MouseUp+=delegate{noteRail.Invalidate();};
+ editor.GotFocus+=delegate{noteRail.Invalidate();};
+ sections.Panel1.Controls.AddRange(new Control[]{editor,noteRail});
+ taskTitle=NoteLabel("");taskTitle.Dock=DockStyle.Top;taskTitle.Height=38;CountTasks();
+ var entry=new Panel{Dock=DockStyle.Top,Height=36,BackColor=select,Padding=new Padding(1)};
+ var input=new Panel{Dock=DockStyle.Fill,Padding=new Padding(9,7,0,0),BackColor=paper};
+ draft=NoteField("New task",notebook.Draft);input.Controls.Add(draft);
+ draft.TextChanged+=delegate{notebook.Draft=draft.Text;ChangeNotes();};
+ draft.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;AddTask();}};
+ var add=NoteButton("+ Add",64,AddTask);add.BackColor=select;
+ entry.Controls.AddRange(new Control[]{input,add});
+ var taskArea=new Panel{Dock=DockStyle.Fill};
+ taskViewport=new Panel{Dock=DockStyle.Fill};
+ taskRows=new Panel{Padding=new Padding(0,6,0,0)};
+ taskRail=new NoteRail("Scroll tasks",()=>taskRows.Height,()=>taskViewport.Height,()=>-taskRows.Top,n=>taskRows.Top=-n);
+ taskViewport.Controls.Add(taskRows);
+ taskViewport.Resize+=delegate{LayoutTasks();};
+ taskArea.Controls.AddRange(new Control[]{taskViewport,taskRail});
+ sections.Panel2.Controls.AddRange(new Control[]{taskArea,entry,taskTitle});
+ foreach(var task in notebook.Tasks)TaskRow(task);
+ LayoutTasks();
+ savedNote=NoteLabel("Local notebook");savedNote.Dock=DockStyle.Bottom;savedNote.Height=29;savedNote.ForeColor=Color.Silver;savedNote.Font=Font;
+ notePanel.Controls.AddRange(new Control[]{sections,header,savedNote});
+ noteDock.Controls.Add(notePanel);
+ noteTimer.Tick+=delegate{FlushNotes();};
+ Application.AddMessageFilter(this);
+ FormClosed+=delegate{Application.RemoveMessageFilter(this);};
+ }
+ void ShowDock(bool show){
+ noteDock.Visible=noteDivider.Visible=show;
+ if(show){FitNotes();editor.Focus();}
+ else{side.Visible=state.Sidebar;Active.canvas.Focus();}
+ notesButton.BackColor=show?select:Color.FromArgb(38,38,38);
+ }
+ void ToggleNotes(){
+ if(noteWindow!=null){
+ if(noteWindow.WindowState==FormWindowState.Minimized)noteWindow.WindowState=FormWindowState.Normal;
+ noteWindow.Activate();editor.Focus();return;
+ }
+ if(notebook==null){
+ try{notebook=Read<Notebook>("notebook");}catch(Exception ex){MessageBox.Show(this,"Cannot open notes. "+ex.Message);return;}
+ BuildNotes();
+ }
+ if(noteDock.Visible&&!FlushNotes())return;
+ ShowDock(!noteDock.Visible);
+ }
+ void MoveNotes(){
+ if(noteWindow!=null){
+ var old=noteWindow;noteWindow=null;noteDock.Controls.Add(notePanel);old.Dispose();
+ pop.Text="Pop out";ShowDock(true);Activate();editor.Focus();return;
+ }
+ noteWindow=new Form{Text="Folio Notes",Icon=Icon,Font=Font,BackColor=paper,ForeColor=ink,MinimumSize=new Size(300,370),Size=new Size(410,580),StartPosition=FormStartPosition.CenterScreen};
+ pop.Text="Dock";noteWindow.Controls.Add(notePanel);ShowDock(false);
+ noteWindow.FormClosing+=(s,e)=>{
+ if(!FlushNotes()){e.Cancel=true;return;}
+ noteDock.Controls.Add(notePanel);pop.Text="Pop out";noteWindow=null;
+ };
+ noteWindow.Show();editor.Focus();
+ }
+}
