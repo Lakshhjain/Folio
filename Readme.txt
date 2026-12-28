@@ -1,4 +1,4 @@
-Folio 4.3.1  |  Windows 10 and 11 x64
+Folio 4.4.0  |  Windows 10 and 11 x64
 
 If an old taskbar pin still shows a generic icon, unpin it and pin the new Folio.exe.
 Close any earlier version, extract the ZIP, and open Folio.exe. Keep your original files where they are. The reader uses the same local session and notes as Folio 2 and 3.
@@ -7,10 +7,15 @@ Notes and to-do list
 
 Click Notes or press Ctrl+N to open the shared notebook beside the reader. Drag the left divider to resize it or the horizontal divider to adjust the task area. On narrow windows the library and notes take turns using the available space.
 Hover over Notes or To-do and use the wheel to scroll that section. When content overflows, drag the slim scrollbar or click above or below its handle to move one page. This works in both docked and floating notes.
-Type in the upper area. In the field below To-do, press Enter or click + Add to create a task. Click its text to edit, tick the checkbox to mark it complete, or use the small cross to remove it.
+Type in the upper area. In the field below To-do, press Enter or click + Add to create a task. Click its text to edit, tick the checkbox to cross it off, or untick it to reopen it.
+Use the small cross to remove one task. Click Clear all and confirm to remove every task across all tabs, including unfinished tasks. Your notes and the draft in the New task field stay intact.
 Click Pop out for a separate window that stays available when the reader is minimized. Click Dock to bring it back. Closing the notes window hides it. Exiting Folio closes both windows.
 Folio saves this notebook automatically across all tabs in %LOCALAPPDATA%\FolioReader\notebook.xml. This plain text XML file is unencrypted. Nothing is added to the PDF.
 The main window now supports native taskbar minimization.
+
+Selecting PDF text
+
+Choose Select or press S, drag across text, then press Ctrl+C. Double-click a word to select it. Scanned pages use Windows text recognition when available. Recognition can make mistakes. Keep FolioPdfium7999.dll beside Folio.exe and retain the PDFium-Licenses folder when sharing Folio.
 
 Images and paste
 
@@ -34,6 +39,7 @@ Close subject tabs keeps the saved group in the library. Only the last active ta
 
 Tabs
 
+Undo (Ctrl+Z) and Redo (Ctrl+Y or Ctrl+Shift+Z) cover tab moves, grouping, sidebar reordering, closing tabs and annotations in the active document. Hover over either arrow to see the next action. A dimmed arrow means there is nothing to undo or redo. Undoing a close restores the original tab positions, including a split view. Folio remembers up to 100 tab actions until you exit. Annotation history follows each document when you switch tabs.
 Tab titles wrap to show the entire filename. Use the wheel or arrows to browse the remaining tabs.
 Hold Shift and drag to reorder tabs without creating a group. Use Ctrl+Shift+Page Up or Page Down, or right-click a tab and choose Move left or Move right.
 Drag onto the middle of a tab to create or join a group. Drop near an edge to reorder. Drag a group label to move the group. Click a label to fold or expand it. Right-click it to rename.
@@ -46,6 +52,6 @@ The app restores open tabs on launch. Select Open at Windows sign-in in the side
 
 Keep the files in their original locations. To back up your library, copy the original files and the folder %LOCALAPPDATA%\FolioReader with the app closed. Session and annotation XML files are local and unencrypted. Annotations appear only in Folio. Moving, renaming or replacing a file can disconnect or misalign its notes.
 
-The flat-ended highlighter tints the page while keeping black text black. Pen and Highlight have separate colours and sizes. Hold Shift while drawing for horizontal lines. Text adds a single line. Erase removes a whole annotation. Ctrl+Z and Ctrl+Y undo and redo in the active tab until switching. Hand or middle-drag pans. Ctrl+wheel zooms, click the percentage to reset. Ctrl+G then Enter jumps to a page. Ctrl+Tab cycles tabs and Ctrl+W closes one.
+The flat-ended highlighter tints the page while keeping black text black. Pen and Highlight have separate colours and sizes. Hold Shift while drawing for horizontal lines. Text adds a single line. Erase removes a whole annotation. Hand or middle-drag pans. Ctrl+wheel zooms, click the percentage to reset. Ctrl+G then Enter jumps to a page. Ctrl+Tab cycles tabs and Ctrl+W closes one.
 
 Source included. Run build.cmd from this directory in a command prompt to rebuild on Windows x64 with .NET Framework 4.8. The development test harness is disabled in the default build.

@@ -2,11 +2,17 @@
 
 A Windows PDF reader for studying. Keep a question paper on the left and your notes on the right. Scroll each PDF independently, mark up a passage, and come back to the same page tomorrow.
 
-**[Download Folio 4.3.1 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.3.1-Windows.zip)** · [Changes](#changes-in-431) · [User guide](Readme.txt)
+**[Download Folio 4.4.0 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.4.0-Windows.zip)** | [Changes](#changes-in-440) | [User guide](Readme.txt)
 
 ![Folio comparing practice questions and highlighted digital communication notes in split view](docs/folio.png)
 
-## Changes in 4.3.1
+## Changes in 4.4.0
+
+- Tick a task to cross it off. Untick it to reopen it. **Clear all** asks before removing every task in the shared notebook. Your notes and task draft stay intact.
+- Press **S** to select PDF text and **Ctrl+C** to copy it. Scanned pages use local Windows text recognition when available.
+- Undo and redo tab moves, grouping, tab closures and annotations with **Ctrl+Z** and **Ctrl+Y**.
+
+## Notes and tasks
 
 Press **Ctrl+N** to write notes and manage tasks beside a PDF or image. Hover over the note or checklist to scroll it independently. Slim scrollbars appear when content overflows. Choose **Pop out** to keep your notebook visible while Folio is minimized, then **Dock** to bring it back.
 
@@ -14,7 +20,7 @@ The notebook is shared across tabs and saves automatically. You can also paste a
 
 ## Get started
 
-1. On Windows 10 or 11 x64, extract the ZIP and run `Folio.exe`. No installer or account is required.
+1. On Windows 10 or 11 x64, extract the entire ZIP and run `Folio.exe`. Keep `FolioPdfium7999.dll` beside the executable. No installer or account is required.
 2. Drag a PDF into the window. Choose **Split** to open a second PDF beside it. Click either pane to direct the toolbar to that document.
 3. Choose **Open folder** to list PDFs without opening them all. Drag a file up or down in the sidebar to reorder its open tab too.
 
@@ -40,6 +46,6 @@ To back up your library, close Folio and copy both the original PDFs and the Fol
 
 ## Build from source
 
-On Windows x64 with .NET Framework 4.8, open Command Prompt in this repository and run `build.cmd`. It compiles `Folio.cs` with the Windows PDF APIs and embeds `Folio.ico`. The resulting executable is `Folio.exe`.
+On Windows x64 with .NET Framework 4.8, open Command Prompt in this repository and run `build.cmd`. It compiles `Folio.cs`, `PdfText.cs` and `Selection.cs` with the Windows PDF APIs and embeds `Folio.ico`. The resulting executable is `Folio.exe`. The PDFium binary used for text selection comes from [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries). Include [its licenses](PDFium-Licenses/) when redistributing the app.
 
 [Report a bug](https://github.com/Lakshhjain/Folio/issues/new) with your Windows version, the steps to reproduce it, and what you expected. Please keep private documents and personal file paths out of public issues.

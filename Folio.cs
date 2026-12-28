@@ -71,7 +71,20 @@ class Engine {
 
  public void Release(){decoder=null;if(pdf!=null&&System.Runtime.InteropServices.Marshal.IsComObject(pdf))System.Runtime.InteropServices.Marshal.ReleaseComObject(pdf);pdf=null;if(source!=null)source.Dispose();}
 }
+// Only edited, open documents need history. Keep it out of session.xml
+// and never retain a reader pane or a rendered page through an edit.
+class InkEdit{
+ public long Order;
+ public int Page,Position;
+ public Mark Mark;
+ public bool Added;
+}
+class InkHistory{
+ public readonly Stack<InkEdit> Undo=new Stack<InkEdit>(),Redo=new Stack<InkEdit>();
+ public readonly Dictionary<int,List<Mark>> Pages=new Dictionary<int,List<Mark>>();
+}
 public class Book{ public string Group;
+ internal InkHistory History;
  public string FileName,Id=Guid.NewGuid().ToString("N");
  public int Page,Cols=1,Turns;
  public float Zoom=1,Offset,Pan;
@@ -177,15 +190,14 @@ partial class Folio:Form,IMessageFilter{
  TextBox page=new TextBox();
  Label total=new Label(),status=new Label();
  Button zoom,layout,colour,size,rotateLeft,rotateRight;
- Button[] modes=new Button[5];
+ Button[] modes=new Button[6];
  Color[] colors={Color.Empty,Color.RoyalBlue,Color.FromArgb(255,239,0),Color.Empty,Color.DarkBlue};
  int[] sizes={0,3,21,0,20};
  Timer delay=new Timer{Interval=350};
  ToolTip tip=new ToolTip();
  List<Tile> tiles=new List<Tile>();
  string message;
- Dictionary<int,List<Mark>> changes=new Dictionary<int,List<Mark>>();
- Stack<Action> undo=new Stack<Action>(),redo=new Stack<Action>();
+ Button undoButton,redoButton;
  Button Btn(string title,int width,Action click){
  var b=new ChromeButton{Text=title,Width=width,Height=40,UseMnemonic=false,FlatStyle=FlatStyle.Flat,BackColor=bar,ForeColor=ForeColor,Margin=new Padding(2),Cursor=Cursors.Hand,AutoEllipsis=true,TabStop=false};
  b.FlatAppearance.BorderSize=0;b.FlatAppearance.MouseOverBackColor=Color.FromArgb(66,72,82);
@@ -277,9 +289,11 @@ partial class Folio:Form,IMessageFilter{
  if(from<0||from>=group.Files.Count)return;
  to=Math.Max(0,Math.Min(to,group.Files.Count-1));
  if(from==to)return;
+ TrackMove("file move",()=>{
  Remember();
  string id=group.Files[from];group.Files.RemoveAt(from);group.Files.Insert(to,id);
  Bars();Ease();Later();
+ },group);
  }
  Action cancelFileDrag;
  void FileList(Subject g){
@@ -405,8 +419,9 @@ partial class Folio:Form,IMessageFilter{
  void NewSubject(bool all){
  string name=Ask("Name your subject","");
  if(name=="")return;
- var g=new Subject{Name=name};state.Groups.Add(g);
- if(all){g.Files.AddRange(state.Tabs);foreach(var id in state.Tabs)FindBook(id).Group=g.Id;}
+ var g=new Subject{Name=name};
+ if(all)TrackMove("group tabs",()=>{state.Groups.Add(g);g.Files.AddRange(state.Tabs);foreach(var id in state.Tabs)FindBook(id).Group=g.Id;});
+ else state.Groups.Add(g);
  state.Sidebar=side.Visible=true;Bars();Persist();
  if(!all)Pick(g);
  }
@@ -414,9 +429,115 @@ partial class Folio:Form,IMessageFilter{
  if(g.Files.Count==0){Pick(g);return;}
  g.Folded=false;foreach(string id in g.Files)FindBook(id).Group=g.Id;state.Tabs.RemoveAll(x=>g.Files.Contains(x));state.Tabs.AddRange(g.Files);Switch(g.Files[0]);
  }
+ // Tab operations are global. Ink stays local to the active document.
+ // Sequence numbers let the same two buttons pick the most recent applicable action.
+ class TabChange{
+ public long Order;
+ public string Label;
+ public Action<bool> Apply;
+ public HashSet<string> Closed;
+ }
+ long historyOrder;
+ readonly List<TabChange> tabUndo=new List<TabChange>(),tabRedo=new List<TabChange>();
+ void RecordTabChange(string label,Action<bool> apply,HashSet<string> closed=null){
+ // Return shortcuts to the reader after a tab action, even if Notes had focus.
+ Active.canvas.Focus();
+ tabRedo.Clear();
+ tabUndo.Add(new TabChange{Order=++historyOrder,Label=label,Apply=apply,Closed=closed});
+ if(tabUndo.Count>100){
+ var expired=tabUndo[0];tabUndo.RemoveAt(0);
+ if(expired.Closed!=null)foreach(var id in expired.Closed)
+ if(!state.Tabs.Contains(id)&&!tabUndo.Any(c=>c.Closed!=null&&c.Closed.Contains(id)))FindBook(id).History=null;
+ }
+ Active.UpdateHistoryButtons();
+ }
+ // Reorder only the entries affected by this operation. Preserve later imports
+ // and never reopen a file as a side effect of undoing a move.
+ static void RestoreOrder(List<string> current,List<string> target,List<string> source){
+ var keep=new HashSet<string>(target);
+ var known=new HashSet<string>(source);
+ current.RemoveAll(id=>known.Contains(id)&&!keep.Contains(id));
+ var present=new HashSet<string>(current);
+ foreach(var id in target)if(!known.Contains(id)&&present.Add(id))current.Add(id);
+ int at=0;
+ foreach(var id in target)if(present.Contains(id)){
+ while(!keep.Contains(current[at]))at++;
+ current[at++]=id;
+ }
+ }
+ class TabLayout{
+ public List<string> Tabs;
+ public Dictionary<string,string> Membership;
+ public Dictionary<Subject,List<string>> Files;
+ public Dictionary<Subject,bool> Folded;
+ }
+ TabLayout CaptureLayout(IEnumerable<Subject> groups){
+ return new TabLayout{Tabs=state.Tabs.ToList(),
+ Membership=state.Tabs.ToDictionary(id=>id,id=>FindBook(id).Group),
+ Files=groups.ToDictionary(g=>g,g=>g.Files.ToList()),Folded=groups.ToDictionary(g=>g,g=>g.Folded)};
+ }
+ void TrackMove(string label,Action move,params Subject[] affected){
+ var groups=affected.Where(g=>g!=null).Distinct().ToList();
+ var before=CaptureLayout(groups);
+ int countBefore=state.Groups.Count;
+ move();
+ // Dropping one tab on another can create a new group.
+ groups.AddRange(state.Groups.Skip(countBefore));
+ var after=CaptureLayout(groups);
+ var changed=before.Tabs.Where(id=>before.Membership[id]!=after.Membership[id]).ToList();
+ if(changed.Count==0&&before.Tabs.SequenceEqual(after.Tabs)&&groups.All(g=>before.Files.ContainsKey(g)&&before.Files[g].SequenceEqual(after.Files[g])))return;
+ RecordTabChange(label,forward=>{
+ var target=forward?after:before;var source=forward?before:after;
+ Remember();
+ foreach(var g in groups){
+ bool created=!before.Files.ContainsKey(g);
+ if(created&&forward&&!state.Groups.Contains(g))state.Groups.Add(g);
+ if(!state.Groups.Contains(g))continue;
+ List<string> from,to;
+ if(!source.Files.TryGetValue(g,out from))from=new List<string>();
+ if(!target.Files.TryGetValue(g,out to))to=new List<string>();
+ RestoreOrder(g.Files,to,from);
+ if(created&&!forward&&g.Files.Count==0){state.Groups.Remove(g);if(expanded==g)expanded=null;}
+ else if(target.Folded.ContainsKey(g)&&(created||before.Folded[g]!=after.Folded[g]))g.Folded=target.Folded[g];
+ }
+ foreach(var id in changed){
+ var b=FindBook(id);string group=target.Membership[id];
+ if(b.Group!=source.Membership[id])continue;
+ bool valid=String.IsNullOrEmpty(group)||state.Groups.Any(g=>g.Id==group&&g.Files.Contains(id));
+ b.Group=valid?group:"";
+ }
+ RestoreOrder(state.Tabs,target.Tabs,source.Tabs);
+ sideKey=null;Bars();Ease();Persist();
+ });
+ }
  void CloseTabs(IEnumerable<string> ids){
+ var closing=new HashSet<string>(ids);closing.IntersectWith(state.Tabs);
+ if(closing.Count==0)return;
+ var order=state.Tabs.ToList();
+ string current=state.Current;
+ bool restoreSplit=SplitOn&&(closing.Contains(book.Id)||closing.Contains(partner.book.Id));
+ string left=restoreSplit?book.Id:null,right=restoreSplit?partner.book.Id:null;
+ int divider=restoreSplit?panes.SplitterDistance:0;
+ CloseCore(closing);
+ RecordTabChange(closing.Count==1?"close tab":"close tabs",forward=>{
+ if(forward){CloseCore(closing);return;}
+ // Insert closed tabs at their former positions without dropping newer tabs.
+ for(int i=0;i<order.Count;i++)if(closing.Contains(order[i])&&!state.Tabs.Contains(order[i]))
+ state.Tabs.Insert(Math.Min(i,state.Tabs.Count),order[i]);
+ if(restoreSplit&&state.Tabs.Contains(left)&&state.Tabs.Contains(right)){
+ if(SplitOn)EndSplit(left);else Switch(left);
+ StartSplit(right);
+ panes.SplitterDistance=Math.Max(panes.Panel1MinSize,Math.Min(divider,panes.Width-panes.SplitterWidth-panes.Panel2MinSize));
+ if(current==right)ActivatePane(partner);
+ }else if(closing.Contains(current)&&state.Tabs.Contains(current))Switch(current);
+ Bars();Persist();
+ },closing);
+ }
+ void CloseCore(HashSet<string> closing){
  int n=state.Tabs.IndexOf(state.Current);
- state.Tabs.RemoveAll(x=>ids.Contains(x));
+ if(book!=null&&closing.Contains(book.Id))Finish();
+ if(SplitOn&&partner.book!=null&&closing.Contains(partner.book.Id))partner.Finish();
+ state.Tabs.RemoveAll(closing.Contains);
  if(SplitOn&&(!state.Tabs.Contains(book.Id)||!state.Tabs.Contains(partner.book.Id))){
  string keep=state.Tabs.Contains(book.Id)?book.Id:state.Tabs.Contains(partner.book.Id)?partner.book.Id:state.Tabs.FirstOrDefault();
  EndSplit(keep);return;}
@@ -446,8 +567,8 @@ partial class Folio:Form,IMessageFilter{
  Item(m,"Open all as tabs",()=>OpenGroup(g));
  if(g.Folder!=null)Item(m,"Refresh folder",()=>Scan(g.Folder));
 Item(m,"Add PDFs…",()=>Pick(g));
- Item(m,"Add current tab",()=>{if(Active.book!=null){if(!g.Files.Contains(state.Current))g.Files.Add(state.Current);Active.book.Group=g.Id;g.Folded=false;}Bars();Persist();});
- Item(m,"Add all open tabs",()=>{foreach(string id in state.Tabs){if(!g.Files.Contains(id))g.Files.Add(id);FindBook(id).Group=g.Id;}g.Folded=false;Bars();Persist();});
+ Item(m,"Add current tab",()=>TrackMove("group tabs",()=>{if(Active.book!=null){if(!g.Files.Contains(state.Current))g.Files.Add(state.Current);Active.book.Group=g.Id;g.Folded=false;}Bars();Persist();},g));
+ Item(m,"Add all open tabs",()=>TrackMove("group tabs",()=>{foreach(string id in state.Tabs){if(!g.Files.Contains(id))g.Files.Add(id);FindBook(id).Group=g.Id;}g.Folded=false;Bars();Persist();},g));
  Item(m,"Close subject tabs",()=>CloseTabs(g.Files));
  Item(m,"Rename",()=>{var s=Ask("Rename subject",g.Name);if(s!="")g.Name=s;Bars();Persist();});
  var remove=new ToolStripMenuItem("Remove from subject");m.Items.Add(remove);remove.DropDown.BackColor=bar;remove.DropDown.ForeColor=ForeColor;remove.DropDown.Renderer=m.Renderer;
@@ -647,6 +768,9 @@ Item(m,"Add PDFs…",()=>Pick(g));
  }
  void MoveTab(string id,string target,int edge){
  if(target==id||!state.Tabs.Contains(id))return;
+ TrackMove("tab move",()=>MoveTabCore(id,target,edge),GroupOf(id),Header(target)??GroupOf(target));
+ }
+ void MoveTabCore(string id,string target,int edge){
  var header=Header(target);var g=header??GroupOf(target);
  if(edge==0&&g==null&&target!=null){
  int n=1;while(state.Groups.Exists(v=>v.Name=="Group "+n))n++;
@@ -670,7 +794,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  else Item(m,SplitOn?"Exit split view":"Split view...",ChooseSplit);
  Item(m,"Move left    Ctrl+Shift+PgUp",()=>Nudge(id,-1));
  Item(m,"Move right    Ctrl+Shift+PgDn",()=>Nudge(id,1));
- Item(m,"Move out of group",()=>{Assign(id,null);Bars();Persist();});
+ Item(m,"Move out of group",()=>TrackMove("ungroup tab",()=>{Assign(id,null);Bars();Persist();},GroupOf(id)));
  foreach(var g in state.Groups)Item(m,"Move to "+g.Name,()=>MoveTab(id,"#"+g.Id,0));
  Item(m,"Group all tabs",()=>NewSubject(true));
  Item(m,"Close other tabs",()=>CloseTabs(state.Tabs.Where(x=>x!=id).ToArray()));
@@ -679,11 +803,13 @@ Item(m,"Add PDFs…",()=>Pick(g));
  void MoveGroup(Subject group,string target,bool after){
  var dest=Header(target)??GroupOf(target);
  if(dest==group)return;
+ TrackMove("group move",()=>{
  var block=state.Tabs.Where(x=>GroupOf(x)==group).ToList();
  state.Tabs.RemoveAll(x=>block.Contains(x));
  int at=target==null?state.Tabs.Count:dest==null?state.Tabs.IndexOf(target)+(after?1:0):
  after?state.Tabs.FindLastIndex(x=>GroupOf(x)==dest)+1:state.Tabs.FindIndex(x=>GroupOf(x)==dest);
  state.Tabs.InsertRange(Math.Max(0,at),block);Bars();Later();
+ });
  }
  void InitStrip(){
  motion.Tick+=delegate{if(Environment.TickCount-started>=95){motion.Stop();previous.Clear();}strip.Invalidate();};
@@ -777,9 +903,11 @@ Item(m,"Add PDFs…",()=>Pick(g));
  }
  void DetachTab(string id,int dir){
  var g=GroupOf(id);if(g==null)return;
+ TrackMove("ungroup tab",()=>{
  int pos=dir>0?state.Tabs.FindLastIndex(k=>GroupOf(k)==g):state.Tabs.FindIndex(k=>GroupOf(k)==g);
  state.Tabs.Remove(id);Assign(id,null);state.Tabs.Insert(Math.Max(0,pos),id);
  Bars();Later();
+ },g);
  }
  void CancelMove(){slide.Stop();pressed=null;moving=false;drop=-1;strip.Cursor=Cursors.Hand;strip.Invalidate();}
  void Rename(Subject g){string name=Ask("Rename group",g.Name);if(name!=""){g.Name=name;Bars();Persist();}}
@@ -864,17 +992,26 @@ Item(m,"Add PDFs…",()=>Pick(g));
  Resize+=delegate{FitNotes();};
  panes.Panel1MinSize=140;panes.Panel2MinSize=140;
  var open=Tool("Open file",100,()=>Pick(null));open.ForeColor=accent;open.Font=bold;
- string[] labels={"Hand","Pen","Highlight","Erase","Text"};
- string[] glyphs={"\uE7C9","\uED63","\uE7E6","\uE75C","\uE8D2"};
- for(int i=0;i<5;i++){int j=i;modes[i]=Tool(labels[i],i==2?100:76,()=>SetMode(j));tip.SetToolTip(modes[i],i==2?"Highlight · Hold Shift for a straight line":labels[i]);}
+ string[] labels={"Hand","Pen","Highlight","Erase","Text","Select"};
+ string[] glyphs={"\uE7C9","\uED63","\uE7E6","\uE75C","\uE8D2","Select"};
+ foreach(int i in new[]{0,SelectMode,1,2,3,4}){
+ int j=i;modes[i]=Tool(labels[i],i==2?100:76,()=>SetMode(j));
+ string help=i==SelectMode?"Select PDF text (S)  ·  Drag or double-click, then Ctrl+C":i==2?"Highlight · Hold Shift for a straight line":i==4?"Add text to the page":labels[i];
+ modes[i].AccessibleName=labels[i];tip.SetToolTip(modes[i],help);
+ }
  colour=Tool("",36,()=>ShowOptions(colour,m=>{
  foreach(Color c in new[]{Color.FromArgb(255,239,0),Color.LimeGreen,Color.DeepSkyBlue,Color.HotPink,Color.Orange,Color.RoyalBlue,Color.Crimson,Color.Black,Color.White}){
  var item=m.Items.Add(c.ToArgb()==Color.FromArgb(255,239,0).ToArgb()?"Yellow":c.Name,null,delegate{colors[mode]=c;SetMode(mode);});item.BackColor=c;}
  Item(m,"More colours…",()=>{using(var d=new ColorDialog{FullOpen=true,Color=colors[mode]})if(d.ShowDialog()==DialogResult.OK){colors[mode]=d.Color;SetMode(mode);}});
  }));
- size=Tool("Size",64,()=>ShowOptions(size,m=>{foreach(int s in new[]{1,2,3,5,8,12,16,21,28,36,48})Item(m,s+" px",()=>{sizes[mode]=s;SetMode(mode);});}));
- tools.Controls.Add(IconButton("\uE7A7","Undo  (Ctrl+Z)",()=>{if(Active.undo.Count>0)Active.undo.Pop()();}));
- tools.Controls.Add(IconButton("\uE7A6","Redo  (Ctrl+Y)",()=>{if(Active.redo.Count>0)Active.redo.Pop()();}));
+ size=Tool("Size",64,()=>{
+ if(mode==SelectMode){Active.CopySelection();return;}
+ ShowOptions(size,m=>{foreach(int s in new[]{1,2,3,5,8,12,16,21,28,36,48})Item(m,s+" px",()=>{sizes[mode]=s;SetMode(mode);});});
+ });
+ undoButton=IconButton("\uE7A7","Undo  (Ctrl+Z)",()=>Active.StepHistory(false));
+ redoButton=IconButton("\uE7A6","Redo  (Ctrl+Y or Ctrl+Shift+Z)",()=>Active.StepHistory(true));
+ undoButton.Enabled=redoButton.Enabled=false;
+ tools.Controls.AddRange(new Control[]{undoButton,redoButton});
  var back=IconButton("\uE70E","Previous page",()=>Active.StepPage(-1));
  var forward=IconButton("\uE70D","Next page",()=>Active.StepPage(1));
  var minus=IconButton("\uE738","Zoom out",()=>Active.ZoomBy(1/1.15f));
@@ -898,10 +1035,14 @@ Item(m,"Add PDFs…",()=>Pick(g));
  status.Visible=false;
  EventHandler fitTools=delegate{
  tools.SuspendLayout();
- bool compact=tools.Width<1270,tight=tools.Width<1010;
+ bool compact=tools.Width<1330,tight=tools.Width<1160;
  open.Visible=!tight;open.Width=86;rotateLeft.Width=rotateRight.Width=tight?27:36;
- for(int i=0;i<5;i++){modes[i].Width=compact?(tight?28:40):i==2?96:68;modes[i].Text=compact?glyphs[i]:labels[i];modes[i].Font=compact?icons:Font;}
- foreach(Control b in tools.Controls)if(b is Button&&b.Font==icons&&!modes.Contains(b as Button))b.Width=tight?26:38;
+ for(int i=0;i<modes.Length;i++){
+ bool symbol=compact&&i!=SelectMode;
+ modes[i].Width=symbol?(tight?28:40):i==2?96:compact?55:68;
+ modes[i].Text=symbol?glyphs[i]:labels[i];modes[i].Font=symbol?icons:Font;
+ }
+ foreach(Control b in tools.Controls)if(b is Button&&b.Font==icons&&!modes.Contains(b as Button))b.Width=tight?24:38;
  line.Visible=!tight;layout.Width=tight?64:78;zoom.Width=tight?52:66;
  colour.Width=tight?30:36;size.Width=tight?49:64;
  page.Width=tight?40:48;total.Width=tight?46:60;
@@ -948,6 +1089,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  }
  void UpdateToolbar(){
  if(Active!=this||Root.zoom==null)return;
+ UpdateHistoryButtons();UpdateCopy();
  var ui=Root;
  ui.rotateLeft.Enabled=ui.rotateRight.Enabled=engine!=null;
  ui.layout.Enabled=engine!=null&&count>1;
@@ -1014,7 +1156,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  if(Active==this){state.Current=id;Root.Text=book.Title+"  -  Folio";UpdateToolbar();}
  Root.Bars();Root.Persist();return;}
  Finish();int token=++version;if(Active==this)state.Current=id;book=FindBook(id);
- ClearTiles();undo.Clear();redo.Clear();changes.Clear();count=0;
+ ReleaseText();ClearTiles();count=0;
  var old=engine;engine=null;
  if(old!=null){Retire(old);GC.Collect();}
  message=book==null?"":"Opening…";UpdateTitle();if(Active==this)Root.Text=book==null?"Folio":book.Title+"  —  Folio";
@@ -1066,7 +1208,11 @@ Item(m,"Add PDFs…",()=>Pick(g));
  for(int j=0;j<cols&&i+j<count;j++){
  int n=i+j,h=HeightOf(n);if(y+h<0)continue;
  Tile t=tiles.Find(v=>v.Index==n);
- if(t==null)t=new Tile{Index=n,Ink=changes.ContainsKey(n)?changes[n]:Read<List<Mark>>(Key(n))};
+ if(t==null){
+ List<Mark> ink;
+ if(book.History==null||!book.History.Pages.TryGetValue(n,out ink))ink=Read<List<Mark>>(Key(n));
+ t=new Tile{Index=n,Ink=ink};
+ }
  t.Box=new Rectangle(left+j*(w+12),y,w,h);
  int rw=Sideways?h:w,rh=Sideways?w:h;
  t.W=Math.Max(1,Math.Min(Math.Min(rw,2450),(int)Math.Sqrt(2100000.0*rw/rh)));
@@ -1077,7 +1223,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  foreach(var t in tiles)if(!visible.Contains(t)&&t.Image!=null)t.Image.Dispose();
  tiles=visible;
  UpdateToolbar();
- canvas.Invalidate();Later();Pump();
+ canvas.Invalidate();Later();Pump();RefreshText();
  }
  async void Pump(){
  if(rendering)return;
@@ -1103,6 +1249,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  while(y>=Row(i)&&i+step<count){y-=Row(i);i+=step;}
  if(i+step>=count)y=Math.Min(y,Math.Max(0,Row(i)+14-canvas.Height));
  book.Page=i;book.Offset=Math.Max(0,y/Row(i));RefreshView();
+ if(selecting)ExtendSelection(canvas.PointToClient(Cursor.Position));
  }
  void Jump(int n){if(engine==null)return;book.Page=Math.Max(0,Math.Min(count-1,n));book.Page-=book.Page%book.Cols;book.Offset=0;RefreshView();}
  void ZoomBy(float factor){if(engine==null)return;book.Zoom=factor==0?1:Math.Min(4,Math.Max(.3f,book.Zoom*factor));RefreshView();}
@@ -1120,11 +1267,16 @@ Item(m,"Add PDFs…",()=>Pick(g));
  Log("Marker black preserved, flat ends, fill "+c);
  }}
  void SetMode(int m){
+ if(mode==SelectMode&&m!=SelectMode)ReleaseText();
  mode=m;if(partner!=null)partner.SetMode(m);if(host==null){
- for(int i=0;i<5;i++){modes[i].BackColor=i==mode?select:bar;modes[i].ForeColor=i==mode?accent:ForeColor;}
- colour.Enabled=size.Enabled=m!=0&&m!=3;
- colour.BackColor=colour.Enabled?colors[m]:bar;size.Text=size.Enabled?sizes[m]+" px":"Size";}
- canvas.Cursor=m==0?Cursors.Hand:m==4?Cursors.IBeam:Cursors.Cross;PreviewMarker(new Point(-100000,-100000));
+ for(int i=0;i<modes.Length;i++){modes[i].BackColor=i==mode?select:bar;modes[i].ForeColor=i==mode?accent:ForeColor;}
+ colour.Enabled=size.Enabled=m!=0&&m!=3&&m!=SelectMode;
+ colour.BackColor=colour.Enabled?colors[m]:bar;
+ size.Text=m==SelectMode?"Copy":size.Enabled?sizes[m]+" px":"Size";
+ size.ForeColor=ForeColor;tip.SetToolTip(size,m==SelectMode?"Copy selected text  (Ctrl+C)":"Annotation size");
+ Active.UpdateCopy();}
+ canvas.Cursor=m==0?Cursors.Hand:m==4||m==SelectMode?Cursors.IBeam:Cursors.Cross;
+ PreviewMarker(new Point(-100000,-100000));RefreshText();
  }
  bool Sideways{get{return book!=null&&(book.Turns&1)!=0;}}
  void Turn(int direction){
@@ -1213,8 +1365,9 @@ Item(m,"Add PDFs…",()=>Pick(g));
  pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;pen.LineJoin=System.Drawing.Drawing2D.LineJoin.Round;
  a.DrawLines(pen,m.Points.ToArray());}
  }
- a.Restore(saved);
+ DrawSelection(a,t);a.Restore(saved);
  }
+ DrawSelectionNotice(a);
  if(mode==2&&drawing==null&&!markerOutline.IsEmpty){
  using(var outline=new Pen(Color.FromArgb(170,60,60,60),1))a.DrawRectangle(outline,markerOutline);
  }
@@ -1223,22 +1376,67 @@ Item(m,"Add PDFs…",()=>Pick(g));
  Mark stroke;
  Point last;
  bool dragging;
+ // Tab history must remain available even with no document loaded.
+ bool NextChange(bool redo,out TabChange tab,out InkEdit ink){
+ var tabs=redo?Root.tabRedo:Root.tabUndo;
+ tab=tabs.LastOrDefault();
+ var h=engine==null||book==null?null:book.History;
+ var edits=h==null?null:(redo?h.Redo:h.Undo);
+ ink=edits!=null&&edits.Count>0?edits.Peek():null;
+ if(tab!=null&&ink!=null){
+ if(tab.Order>ink.Order)ink=null;else tab=null;
+ }
+ return tab!=null||ink!=null;
+ }
+ void UpdateHistoryButtons(){
+ if(Active!=this)return;
+ UpdateHistoryButton(Root.undoButton,false);UpdateHistoryButton(Root.redoButton,true);
+ }
+ void UpdateHistoryButton(Button button,bool redo){
+ TabChange tab;InkEdit ink;
+ button.Enabled=NextChange(redo,out tab,out ink);
+ string action=tab!=null?" "+tab.Label:ink!=null?" annotation":"";
+ string label=(redo?"Redo":"Undo")+action+(redo?"  (Ctrl+Y or Ctrl+Shift+Z)":"  (Ctrl+Z)");
+ if(button.AccessibleName!=label){button.AccessibleName=label;Root.tip.SetToolTip(button,label);}
+ }
+ void ApplyEdit(InkEdit edit,bool forward){
+ var ink=book.History.Pages[edit.Page];
+ if(forward==edit.Added)ink.Insert(edit.Position,edit.Mark);
+ else ink.RemoveAt(edit.Position);
+ Save(Key(edit.Page),ink);
+ canvas.Invalidate();
+ }
  void Commit(Tile t,Mark m,bool add){
- var ink=t.Ink;changes[t.Index]=ink;string key=Key(t.Index);
- int pos=add?ink.Count:ink.IndexOf(m);
- Action<bool> apply=on=>{
- if(on)ink.Insert(pos,m);else ink.Remove(m);
- Save(key,ink);
- foreach(var v in tiles)if(v.Index==t.Index)v.Ink=ink;
- canvas.Invalidate();};
- Action back=null,forward=null;
- back=()=>{apply(!add);redo.Push(forward);};
- forward=()=>{apply(add);undo.Push(back);};
- redo.Clear();forward();
+ var history=book.History??(book.History=new InkHistory());
+ history.Pages[t.Index]=t.Ink;
+ Root.tabRedo.Clear();
+ var edit=new InkEdit{Order=++Root.historyOrder,Page=t.Index,Position=add?t.Ink.Count:t.Ink.IndexOf(m),Mark=m,Added=add};
+ ApplyEdit(edit,true);
+ history.Redo.Clear();history.Undo.Push(edit);
+ UpdateHistoryButtons();
+ }
+ void StepHistory(bool redo){
+ Finish();
+ TabChange tab;InkEdit ink;
+ if(!NextChange(redo,out tab,out ink))return;
+ if(tab!=null){
+ var from=redo?Root.tabRedo:Root.tabUndo;
+ from.RemoveAt(from.Count-1);
+ tab.Order=++Root.historyOrder;
+ (redo?Root.tabUndo:Root.tabRedo).Add(tab);
+ tab.Apply(redo);
+ }else{
+ var history=book.History;
+ (redo?history.Redo:history.Undo).Pop();
+ ApplyEdit(ink,redo);
+ ink.Order=++Root.historyOrder;
+ (redo?history.Undo:history.Redo).Push(ink);
+ }
+ Active.UpdateHistoryButtons();
  }
  void Finish(){
  if(drawing!=null&&stroke!=null){drawing.Ink.Remove(stroke);Commit(drawing,stroke,true);}
- drawing=null;stroke=null;dragging=false;canvas.Capture=false;
+ drawing=null;stroke=null;dragging=false;selecting=false;textScroll.Stop();canvas.Capture=false;
  }
  bool Hit(Mark m,PointF p){
  var a=m.Points[0];
@@ -1253,7 +1451,8 @@ Item(m,"Add PDFs…",()=>Pick(g));
  void Erase(Tile t,PointF p){var m=t.Ink.LastOrDefault(x=>Hit(x,p));if(m!=null)Commit(t,m,false);}
  void Down(object sender,MouseEventArgs e){
  canvas.Focus();if(engine==null)return;
- if(mode==0||e.Button==MouseButtons.Middle){dragging=true;last=e.Location;canvas.Capture=true;return;}
+ if(mode==0||e.Button==MouseButtons.Middle||(mode==SelectMode&&!CanSelectText)){dragging=true;last=e.Location;canvas.Capture=true;return;}
+ if(mode==SelectMode){BeginSelection(e);return;}
  var t=tiles.Find(x=>x.Box.Contains(e.Location));if(t==null)return;
  PointF p=Local(t,e.Location);
  if(mode==3){Erase(t,p);return;}
@@ -1262,6 +1461,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  drawing=t;stroke=m;t.Ink.Add(m);canvas.Capture=true;canvas.Invalidate();
  }
  void MovePen(object sender,MouseEventArgs e){
+ if(selecting){ExtendSelection(e.Location);return;}
  if(mode==2)PreviewMarker(e.Location);
  if(dragging){if(Overflow>0)book.Pan+=(last.X-e.X)/(float)Overflow;ScrollBy(last.Y-e.Y);last=e.Location;return;}
  if(drawing!=null){var p=Local(drawing,e.Location);if((ModifierKeys&Keys.Shift)!=0){if(Sideways)p.X=stroke.Points[0].X;else p.Y=stroke.Points[0].Y;while(stroke.Points.Count>1)stroke.Points.RemoveAt(1);}
@@ -1290,9 +1490,13 @@ Item(m,"Add PDFs…",()=>Pick(g));
  else if(k==(Keys.Control|Keys.O))Pick(null);
  else if(k==(Keys.Control|Keys.W)&&Active.book!=null)CloseTabs(new[]{Active.book.Id});
  else if(k==(Keys.Control|Keys.Tab)&&Active.book!=null)Switch(state.Tabs[(state.Tabs.IndexOf(Active.book.Id)+1)%state.Tabs.Count]);
- else if(k==(Keys.Control|Keys.Z)&&Active.undo.Count>0)Active.undo.Pop()();
- else if(k==(Keys.Control|Keys.Y)&&Active.redo.Count>0)Active.redo.Pop()();
+ else if(!page.Focused&&k==(Keys.Control|Keys.Z))Active.StepHistory(false);
+ else if(!page.Focused&&(k==(Keys.Control|Keys.Y)||k==(Keys.Control|Keys.Shift|Keys.Z)))Active.StepHistory(true);
  else if(k==(Keys.Control|Keys.G)){page.Focus();page.SelectAll();}
+ else if(!page.Focused&&k==Keys.S&&Active.CanSelectText){Active.canvas.Focus();SetMode(SelectMode);}
+ else if(!page.Focused&&mode==SelectMode&&k==(Keys.Control|Keys.A))Active.SelectPage();
+ else if(!page.Focused&&mode==SelectMode&&(k==(Keys.Control|Keys.C)||k==(Keys.Control|Keys.Insert)))Active.CopySelection();
+ else if(k==Keys.Escape&&mode==SelectMode&&Active.anchorPage>=0)Active.ResetSelection();
  else if(k==Keys.Escape){Active.canvas.Focus();SetMode(0);}
  else if(page.Focused)return base.ProcessCmdKey(ref msg,k);
  else if(k==Keys.PageDown||k==Keys.Right){if(Active.book!=null)Active.Jump(Math.Min(Active.count-1,Active.book.Page+Active.book.Cols));}
@@ -1308,11 +1512,12 @@ Item(m,"Add PDFs…",()=>Pick(g));
  return true;
  }
  void WireReader(){
+ textScroll.Tick+=ScrollSelection;
  SetupRail();
 
  canvas.Paint+=PaintPage;canvas.Resize+=delegate{RefreshView();};
- canvas.MouseLeave+=delegate{PreviewMarker(new Point(-100000,-100000));};canvas.MouseDown+=Down;canvas.MouseMove+=MovePen;canvas.MouseUp+=delegate{Finish();};
- canvas.MouseCaptureChanged+=delegate{if(!canvas.Capture&&drawing!=null)Finish();};
+ canvas.MouseLeave+=delegate{PreviewMarker(new Point(-100000,-100000));};canvas.MouseDown+=Down;canvas.MouseMove+=MovePen;canvas.MouseUp+=(s,e)=>{if(selecting)ExtendSelection(e.Location);Finish();};
+ canvas.MouseCaptureChanged+=delegate{if(!canvas.Capture&&(drawing!=null||selecting))Finish();};
  canvas.MouseWheel+=(s,e)=>{Root.ActivatePane(this);if((ModifierKeys&Keys.Control)!=0)ZoomBy(e.Delta>0?1.15f:1/1.15f);else ScrollBy(-e.Delta*1.3f);};
  }
  Folio(){
@@ -1328,7 +1533,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  AllowDrop=true;DragEnter+=(s,e)=>{if(e.Data.GetDataPresent(DataFormats.FileDrop))e.Effect=DragDropEffects.Copy;};
  DragDrop+=(s,e)=>{var paths=(string[])e.Data.GetData(DataFormats.FileDrop);foreach(var folder in paths.Where(Directory.Exists))Scan(folder);Import(paths.Where(File.Exists),null);};
  FormClosing+=(s,e)=>{if(!FlushNotes()){e.Cancel=true;return;}Finish();if(partner!=null)partner.Finish();Persist();};
- FormClosed+=delegate{noteTimer.Dispose();if(noteWindow!=null)noteWindow.Dispose();};
+ FormClosed+=delegate{ReleaseText();textScroll.Dispose();if(partner!=null){partner.ReleaseText();partner.textScroll.Dispose();}noteTimer.Dispose();if(noteWindow!=null)noteWindow.Dispose();};
  Shown+=delegate{canvas.Focus();if(test)Check();else if(args.Any(Supported))Import(args,null);else Switch(state.Current);};
  }
  async Task Ready(){
@@ -1342,9 +1547,250 @@ Item(m,"Add PDFs…",()=>Pick(g));
  int x=LeftOf(start)+Slot(start)/2,y=LeftOf(end)+Slot(end)/2+zone*Slot(end)*44/100;
  Simulate("Down",x);Simulate("Move",y);Simulate("Up",y);
  }
+ #if TEST
+ async Task TextReady(){
+ for(int i=0;i<500;i++){
+ if(layers.Count>0&&layers.Values.All(l=>l.Text!=null))return;
+ await Task.Delay(20);
+ }
+ throw new Exception("Timeout waiting for text");
+ }
+ Point GlyphCenter(int n,int i){
+ var r=layers[n].Text.Items[i].Box;
+ var pts=new[]{new PointF(r.Left+r.Width*.5f,r.Top+r.Height*.5f)};
+ using(var matrix=PageMatrix(tiles.Find(t=>t.Index==n)))matrix.TransformPoints(pts);
+ return Point.Round(pts[0]);
+ }
+ void SelectDrag(Point a,Point b,int clicks){
+ Down(canvas,new MouseEventArgs(MouseButtons.Left,clicks,a.X,a.Y,0));
+ MovePen(canvas,new MouseEventArgs(MouseButtons.Left,clicks,b.X,b.Y,0));Finish();
+ }
+ async Task CheckSelection(){
+ Import(new[]{"work/test.pdf","work/Signals in time.pdf","work/scan.pdf","work/unicode.pdf","Folio-Split.png"}.Select(Path.GetFullPath),null);
+ await Ready();
+ var ids=state.Tabs.ToArray();
+ Action<Keys> key=k=>{var msg=new Message();if(!ProcessCmdKey(ref msg,k))throw new Exception("Shortcut "+k);};
+ Action<string> copied=expected=>{
+ if(Active.copiedForTest!=expected)throw new Exception("Wanted ["+expected+"] got ["+Active.copiedForTest+"]");
+ Active.copiedForTest=null;
+ };
+ modes[SelectMode].PerformClick();await TextReady();
+ if(mode!=SelectMode||size.Text!="Copy"||size.Enabled)throw new Exception("Selection tool");
+ // Known position in the fixture, independent of PDFium's reported hit boxes.
+ var box=tiles[0].Box;
+ SelectDrag(new Point(box.X+box.Width*65/595,box.Y+box.Height*92/842),new Point(box.X+box.Width*133/595,box.Y+box.Height*92/842),1);
+ key(Keys.Control|Keys.C);copied("Digital");
+ var point=GlyphCenter(0,11);SelectDrag(point,point,2);size.PerformClick();copied("Communication");
+ SelectDrag(GlyphCenter(0,20),GlyphCenter(0,0),1);
+ key(Keys.Control|Keys.C);copied("Digital Communication");
+ if(tiles[0].Ink.Count!=0||undoButton.Enabled)throw new Exception("Selection recorded as ink");
+ Log("Known coordinates, double-click, reverse drag, Copy, Ctrl+C and no ink OK");
+ ZoomBy(1.15f);await Ready();
+ for(int turn=0;turn<4;turn++){
+ Turn(1);await Ready();SelectDrag(GlyphCenter(0,1),GlyphCenter(0,5),1);
+ key(Keys.Control|Keys.C);copied("igita");
+ }
+ ZoomBy(0);ToggleLayout();await Ready();await TextReady();
+ SelectDrag(GlyphCenter(0,8),GlyphCenter(1,6),1);
+ key(Keys.Control|Keys.C);copied("Communication\r\nDigital");
+ key(Keys.Escape);if(size.Enabled)throw new Exception("Did not clear");
+ Log("Zoom, rotations, cross-page drag, escape OK");
+ Switch(ids[1]);await Ready();await TextReady();
+ if(tiles[0].Image.GetPixel(100,5).R>150)throw new Exception("Page content missing after tab switch");
+ var items=layers[0].Text.Items;
+ int first=String.Concat(items.Select(c=>c.Value)).IndexOf("Signals in time");
+ SelectDrag(GlyphCenter(0,first),GlyphCenter(0,first+14),1);
+ key(Keys.Control|Keys.C);copied("Signals in time");
+ using(var snap=new Bitmap(Width,Height)){DrawToBitmap(snap,ClientRectangle);snap.Save("work/selection.png");}
+ SelectDrag(GlyphCenter(0,first),GlyphCenter(0,first+24),1);
+ key(Keys.Control|Keys.C);copied("Signals in time\r\nChanging");
+ StartSplit(ids[3]);await partner.Ready();await partner.TextReady();ActivatePane(partner);
+ key(Keys.Control|Keys.A);key(Keys.Control|Keys.C);copied("Caf\u00e9 \u0394 \u00b5 \u03a9 42");
+ ActivatePane(this);size.PerformClick();copied("Signals in time\r\nChanging");
+ EndSplit(ids[1]);await Ready();
+ Log("Multiline selection, Unicode clipboard data, split pane isolation OK");
+ Switch(ids[2]);await Ready();key(Keys.Control|Keys.A);key(Keys.Control|Keys.C);await TextReady();
+ copied("Select this text from a scan");
+ if(!layers[0].Text.Scanned)throw new Exception("Missing OCR flag");
+ var scan=GlyphCenter(0,2);SelectDrag(scan,scan,2);size.PerformClick();copied("this");
+ Log("Scanned PDF OCR and word selection OK");
+ Switch(ids[4]);await Ready();
+ if(modes[SelectMode].Enabled||size.Enabled||selection.Count!=0||layers.Count!=0)throw new Exception("Image selection");
+ Switch(ids[0]);await Ready();key(Keys.Escape);key(Keys.S);await TextReady();
+ if(mode!=SelectMode)throw new Exception("S");
+ for(int cycle=0;cycle<3;cycle++){
+ Switch(ids[1]);await Ready();await TextReady();
+ if(tiles[0].Image.GetPixel(100,5).R>150)throw new Exception("Blank on switch "+cycle);
+ Switch(ids[0]);await Ready();await TextReady();
+ }
+ Log("Repeated PDF switches while Select remains enabled OK");
+ foreach(int w in new[]{1360,1340,1280,1170,1110,1024,720}){
+ Width=w;await Ready();
+ if(tools.Controls.Cast<Control>().Any(c=>c.Visible&&c.Right>tools.Width))throw new Exception("Toolbar overflow "+w);
+ }
+ SetMode(1);if(size.Text=="Copy"||!size.Enabled||layers.Count!=0)throw new Exception("Exit select");
+ Log("Reset on switch, image guard, compact toolbar, keyboard mode, pen restore OK");
+ }
+ async Task CheckTabHistory(){
+ Import(new[]{Path.GetFullPath("work/test.pdf"),Path.GetFullPath("Folio-Split.png"),Path.GetFullPath("Folio-Library.png")},null);
+ await Ready();
+ var original=state.Tabs.ToArray();var a=original[0];var b=original[1];var c=original[2];
+ Action<string,string[]> order=(step,expected)=>{
+ if(!state.Tabs.SequenceEqual(expected)||!Read<Session>("session").Tabs.SequenceEqual(expected))throw new Exception(step);
+ };
+ Action<Keys> key=k=>{var msg=new Message();if(!ProcessCmdKey(ref msg,Keys.Control|k))throw new Exception("Shortcut "+k);};
+ if(undoButton.Enabled||redoButton.Enabled)throw new Exception("Empty history");
+ int closeX=LeftOf(1)+Slot(1)-16;
+ Simulate("Down",closeX);Simulate("Up",closeX);
+ order("Click tab close",new[]{a,c});
+ undoButton.PerformClick();order("Undo close button",original);
+ redoButton.PerformClick();order("Redo close button",new[]{a,c});
+ key(Keys.Z);order("Reopen background tab",original);
+ if(state.Current!=a)throw new Exception("Background close changed focus");
+ key(Keys.Shift|Keys.PageDown);
+ if(!undoButton.Enabled||redoButton.Enabled||state.Tabs[0]!=b)throw new Exception("Move buttons");
+ undoButton.PerformClick();order("Move undo",original);
+ if(undoButton.Enabled||!redoButton.Enabled)throw new Exception("Undo buttons");
+ redoButton.PerformClick();order("Move redo",new[]{b,a,c});
+ key(Keys.Z);order("Keyboard undo",original);
+ DragTest(0,1,0);
+ var group=GroupOf(a);
+ if(redoButton.Enabled||group==null||GroupOf(b)!=group)throw new Exception("Group or branch");
+ var grouped=state.Tabs.ToArray();
+ key(Keys.Z);order("Drag undo",original);
+ if(state.Groups.Count!=0||GroupOf(a)!=null)throw new Exception("Undo grouping");
+ key(Keys.Shift|Keys.Z);order("Drag redo",grouped);
+ if(GroupOf(a)!=group||GroupOf(b)!=group)throw new Exception("Redo grouping");
+ ReorderFile(group,0,1);key(Keys.Z);order("Sidebar undo",grouped);
+ if(!group.Files.SequenceEqual(grouped.Take(2)))throw new Exception("Sidebar restore");
+ key(Keys.Y);order("Sidebar redo",new[]{grouped[1],grouped[0],c});
+ key(Keys.Z);
+ MoveGroup(group,c,true);key(Keys.Z);order("Group move undo",grouped);
+ key(Keys.Y);order("Group move redo",new[]{c,grouped[0],grouped[1]});
+ DetachTab(a,1);key(Keys.Z);
+ if(GroupOf(a)!=group)throw new Exception("Undo detach");
+ key(Keys.Y);if(GroupOf(a)!=null)throw new Exception("Redo detach");
+ Log("Toolbar, drag, shortcuts, groups, sidebar, detach and redo branching OK");
+ var prior=state.Tabs.ToArray();
+ CloseTabs(new[]{b,c});undoButton.PerformClick();order("Undo batch close",prior);
+ redoButton.PerformClick();order("Redo batch close",new[]{a});
+ key(Keys.W);order("Last close",new string[0]);
+ if(book!=null||!undoButton.Enabled)throw new Exception("Empty window undo");
+ undoButton.PerformClick();await Ready();order("Restore last tab",new[]{a});
+ key(Keys.Y);order("Reclose last tab",new string[0]);
+ key(Keys.Z);await Ready();key(Keys.Z);order("Restore all",prior);
+ Log("Close others and close last tab OK");
+ StartSplit(b);await partner.Ready();ActivatePane(partner);
+ key(Keys.W);await Ready();
+ if(SplitOn||book.Id!=a)throw new Exception("Close split");
+ undoButton.PerformClick();await Ready();await partner.Ready();
+ if(!SplitOn||book.Id!=a||partner.book.Id!=b||Active!=partner)throw new Exception("Restore split");
+ redoButton.PerformClick();await Ready();
+ if(SplitOn||book.Id!=a||state.Tabs.Contains(b))throw new Exception("Redo split close");
+ key(Keys.Z);await partner.Ready();
+ CloseTabs(new[]{a});await Ready();key(Keys.Z);await Ready();await partner.Ready();
+ if(!SplitOn||book.Id!=a||partner.book.Id!=b||Active!=partner)throw new Exception("Restore left");
+ Log("Undo and redo closing either split pane OK");
+ EndSplit(a);await Ready();
+ CloseTabs(new[]{c});Import(new[]{Path.GetFullPath("work/Signals in time.pdf")},null);await Ready();
+ string newer=state.Current;key(Keys.Z);
+ if(!state.Tabs.Contains(c)||!state.Tabs.Contains(newer)||state.Tabs.Distinct().Count()!=4)throw new Exception("Preserve imported tab");
+ key(Keys.Y);if(state.Tabs.Contains(c)||!state.Tabs.Contains(newer))throw new Exception("Redo with newer tab");
+ Log("Newly opened tabs preserved OK");
+ CloseTabs(state.Tabs.ToArray());key(Keys.Z);await Ready();
+ if(book.Id!=newer||state.Tabs.Count!=3)throw new Exception("Reopen all");
+ key(Keys.Y);if(state.Tabs.Count!=0||engine!=null)throw new Exception("Redo close all");
+ Log("Close and restore all tabs OK");
+ }
+ async Task CheckHistory(){
+ Import(new[]{Path.GetFullPath("work/test.pdf"),Path.GetFullPath("Folio-Split.png")},null);await Ready();
+ var pdf=book.Id;var image=state.Tabs[1];
+ var undoTool=tools.Controls.OfType<Button>().Single(b=>(b.AccessibleName??"").StartsWith("Undo"));
+ var redoTool=tools.Controls.OfType<Button>().Single(b=>(b.AccessibleName??"").StartsWith("Redo"));
+ Action<int> draw=tool=>{
+ SetMode(tool);var pane=Active;var box=pane.tiles[0].Box;
+ pane.Down(pane.canvas,new MouseEventArgs(MouseButtons.Left,1,box.Left+50,box.Top+55,0));
+ pane.MovePen(pane.canvas,new MouseEventArgs(MouseButtons.Left,1,box.Left+120,box.Top+55,0));pane.Finish();
+ };
+ Action<int,string> check=(expected,step)=>{
+ var t=Active.tiles[0];
+ if(t.Ink.Count!=expected||Read<List<Mark>>(Active.Key(t.Index)).Count!=expected)throw new Exception(step);
+ };
+ Action<Keys> key=k=>{var msg=new Message();if(!ProcessCmdKey(ref msg,Keys.Control|k))throw new Exception("Shortcut "+k);};
+ draw(1);check(1,"Pen");undoTool.PerformClick();check(0,"Undo button");redoTool.PerformClick();check(1,"Redo button");
+ draw(2);key(Keys.Z);check(1,"Undo highlight");key(Keys.Y);check(2,"Redo highlight");
+ Log("Same tab buttons, Ctrl+Z, Ctrl+Y and saved ink OK");
+ Switch(image);await Ready();draw(1);undoTool.PerformClick();check(0,"Image undo");
+ Switch(pdf);await Ready();undoTool.PerformClick();check(1,"Undo after switching tabs");
+ Switch(image);await Ready();redoTool.PerformClick();check(1,"Image redo after switching tabs");
+ Log("Independent tab histories OK");
+ Nudge(image,-1);key(Keys.Z);check(1,"Move before ink");
+ if(state.Tabs[0]!=pdf)throw new Exception("Move undo priority");
+ key(Keys.Z);check(0,"Ink after move");key(Keys.Y);check(1,"Redo ink before move");
+ key(Keys.Y);if(state.Tabs[0]!=image)throw new Exception("Move redo priority");
+ key(Keys.W);await Ready();key(Keys.Z);await Ready();check(1,"Reopened drawing");
+ if(!undoButton.AccessibleName.Contains("tab move"))throw new Exception("Missing move after reopening "+undoButton.AccessibleName);
+ key(Keys.Z);check(1,"Undo redone move after reopen");
+ if(state.Tabs[0]!=pdf||!undoButton.AccessibleName.Contains("annotation"))throw new Exception("Expected ink after undoing move "+undoButton.AccessibleName);
+ key(Keys.Z);check(0,"Undo ink after reopen");draw(1);
+ if(redoButton.Enabled)throw new Exception("Stale redo");
+ Log("Tab and annotation history ordering OK");
+ }
+ [DllImport("user32.dll")]static extern IntPtr GetActiveWindow();
+ [DllImport("user32.dll")]static extern IntPtr GetDlgItem(IntPtr dialog,int id);
+ void AnswerClearTasks(DialogResult answer){
+ // Only click a button in the modal dialog on this test's UI thread.
+ using(var timer=new Timer{Interval=50}){
+ bool answered=false;
+ timer.Tick+=delegate{
+ var dialog=GetActiveWindow();
+ if(dialog==IntPtr.Zero||dialog==clearTasksButton.FindForm().Handle)return;
+ var button=GetDlgItem(dialog,(int)answer);
+ if(button==IntPtr.Zero)return;
+ timer.Stop();answered=true;
+ SendMessage(button,0xF5,IntPtr.Zero,IntPtr.Zero);
+ };
+ timer.Start();clearTasksButton.PerformClick();
+ if(!answered)throw new Exception("Missing clear confirmation");
+ }
+ }
+ void CheckTasks(){
+ ToggleNotes();
+ if(clearTasksButton.Enabled)throw new Exception("Empty list");
+ editor.Text="Keep this note";
+ for(int i=1;i<=30;i++){draft.Text="Practice question "+i;AddTask();}
+ draft.Text="Keep this draft";
+ var row=taskRows.Controls[0];
+ var check=row.Controls.OfType<CheckBox>().Single();
+ var field=row.Controls.OfType<Panel>().Single().Controls.OfType<TextBox>().Single();
+ check.Checked=true;
+ if(!field.Font.Strikeout||!taskTitle.Text.EndsWith("1 / 30"))throw new Exception("Complete task");
+ check.Checked=false;
+ if(field.Font.Strikeout||field.ForeColor!=ink||!taskTitle.Text.EndsWith("0 / 30"))throw new Exception("Reopen task");
+ check.Checked=true;
+ taskRail.Go(int.MaxValue);
+ AnswerClearTasks(DialogResult.No);
+ if(taskRows.Controls.Count!=30||notebook.Tasks.Count!=30||!field.Font.Strikeout)throw new Exception("Cancel clear");
+ MoveNotes();
+ AnswerClearTasks(DialogResult.Yes);
+ if(!row.IsDisposed||taskRows.Controls.Count!=0||taskRows.Top!=0||clearTasksButton.Enabled||!taskTitle.Text.EndsWith("0 / 0"))throw new Exception("Clear tasks");
+ FlushNotes();
+ var copy=Read<Notebook>("notebook");
+ if(copy.Tasks.Count!=0||copy.Text!="Keep this note"||copy.Draft!="Keep this draft")throw new Exception("Clear save");
+ AddTask();
+ if(!clearTasksButton.Enabled||taskRows.Controls.Count!=1||notebook.Tasks.Single().Text!=copy.Draft)throw new Exception("Add after clear");
+ MoveNotes();
+ Log("Task strikeout, reopen, cancel, clear, scroll reset, saved note and draft, add again OK");
+ }
+ #endif
  async void Check(){
  try{
  #if TEST
+ if(args.Contains("--tasks")){CheckTasks();Close();return;}
+ if(args.Contains("--selection")){await CheckSelection();Close();return;}
+ if(args.Contains("--tab-history")){await CheckTabHistory();Close();return;}
+ if(args.Contains("--history")){
+ await CheckHistory();Close();return;}
  if(args.Contains("--wheel")){
  Import(new[]{Path.GetFullPath("work/Signals in time.pdf")},null);await Ready();
  ToggleNotes();
@@ -1501,7 +1947,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  SetMode(2);Down(canvas,new MouseEventArgs(MouseButtons.Left,1,tiles[0].Box.X+45,89,0));MovePen(canvas,new MouseEventArgs(MouseButtons.Left,1,tiles[0].Box.X+277,89,0));Finish();
  if(tiles[0].Ink.Count!=1)throw new Exception("Ink");
  Erase(tiles[0],tiles[0].Ink[0].Points[0]);if(tiles[0].Ink.Count!=0)throw new Exception("Erase");
- undo.Pop()();
+ undoButton.PerformClick();
  rotateRight.PerformClick();await Ready();
  if(book.Turns!=1||tiles[0].Box.Width<=tiles[0].Box.Height||tiles[0].Image.Width<=tiles[0].Image.Height)throw new Exception("Right rotation");
  using(var pic=new Bitmap(Width,Height)){DrawToBitmap(pic,ClientRectangle);pic.Save("work/right.png");}
@@ -1664,7 +2110,8 @@ partial class Folio{
  }
  Panel taskSection;
  TextBox editor,draft;
- Button notesButton,pop;
+ Button notesButton,pop,clearTasksButton;
+ Font completedTaskFont;
  Label savedNote,taskTitle;
  Form noteWindow;
  bool dirtyNotes;
@@ -1698,6 +2145,23 @@ partial class Folio{
  }
  void CountTasks(){
  taskTitle.Text="To-do   "+notebook.Tasks.Count(t=>t.Done)+" / "+notebook.Tasks.Count;
+ clearTasksButton.Enabled=notebook.Tasks.Count>0;
+ }
+ void ClearTasks(){
+ if(notebook.Tasks.Count==0)return;
+ if(MessageBox.Show(taskSection.FindForm(),"Clear all tasks from the shared to-do list? This includes unfinished tasks.",
+ "Folio",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+ draft.Focus();
+ taskRows.SuspendLayout();
+ try{
+ notebook.Tasks.Clear();
+ for(int i=taskRows.Controls.Count-1;i>=0;i--)taskRows.Controls[i].Dispose();
+ }finally{taskRows.ResumeLayout();}
+ LayoutTasks();CountTasks();ChangeNotes();
+ }
+ void StyleTask(TextBox field,bool done){
+ field.Font=done?completedTaskFont:notePanel.Font;
+ field.ForeColor=done?Color.DarkGray:ink;
  }
  void TaskRow(NoteTask task){
  var row=new Panel{Dock=DockStyle.Top,Height=TaskHeight,Padding=new Padding(0,4,0,4)};
@@ -1706,9 +2170,9 @@ partial class Folio{
  var field=NoteField("Edit task",task.Text);
  var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,5,0,0)};
  body.Controls.Add(field);
- field.ForeColor=task.Done?Color.DarkGray:ink;
+ StyleTask(field,task.Done);
  field.TextChanged+=delegate{task.Text=field.Text;check.AccessibleName="Complete "+task.Text;ChangeNotes();};
- check.CheckedChanged+=delegate{task.Done=check.Checked;field.ForeColor=task.Done?Color.DarkGray:ink;CountTasks();ChangeNotes();};
+ check.CheckedChanged+=delegate{task.Done=check.Checked;StyleTask(field,task.Done);CountTasks();ChangeNotes();};
  var remove=NoteButton("×",30,()=>{
  if(MessageBox.Show(row.FindForm(),"Remove this task?","Folio",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
  notebook.Tasks.Remove(task);row.Dispose();LayoutTasks();CountTasks();ChangeNotes();
@@ -1726,6 +2190,8 @@ partial class Folio{
  }
  void BuildNotes(){
  notePanel=new Panel{Dock=DockStyle.Fill,BackColor=paper,Padding=new Padding(14,6,14,6),Font=Font};
+ completedTaskFont=new Font(notePanel.Font,notePanel.Font.Style|FontStyle.Strikeout);
+ notePanel.Disposed+=delegate{completedTaskFont.Dispose();};
  var header=new Panel{Dock=DockStyle.Top,Height=40};
  var close=NoteButton("×",30,()=>{if(noteWindow!=null)noteWindow.Close();else ToggleNotes();});
  close.AccessibleName="Close notes";
@@ -1745,7 +2211,12 @@ partial class Folio{
  editor.MouseUp+=delegate{noteRail.Invalidate();};
  editor.GotFocus+=delegate{noteRail.Invalidate();};
  sections.Panel1.Controls.AddRange(new Control[]{editor,noteRail});
- taskTitle=NoteLabel("");taskTitle.Dock=DockStyle.Top;taskTitle.Height=38;CountTasks();
+ var taskHeader=new Panel{Dock=DockStyle.Top,Height=38};
+ taskTitle=NoteLabel("");
+ clearTasksButton=NoteButton("Clear all",78,ClearTasks);
+ clearTasksButton.AccessibleName="Clear all tasks";
+ taskHeader.Controls.AddRange(new Control[]{taskTitle,clearTasksButton});
+ CountTasks();
  var entry=new Panel{Dock=DockStyle.Top,Height=36,BackColor=select,Padding=new Padding(1)};
  var input=new Panel{Dock=DockStyle.Fill,Padding=new Padding(9,7,0,0),BackColor=paper};
  draft=NoteField("New task",notebook.Draft);input.Controls.Add(draft);
@@ -1760,7 +2231,7 @@ partial class Folio{
  taskViewport.Controls.Add(taskRows);
  taskViewport.Resize+=delegate{LayoutTasks();};
  taskArea.Controls.AddRange(new Control[]{taskViewport,taskRail});
- sections.Panel2.Controls.AddRange(new Control[]{taskArea,entry,taskTitle});
+ sections.Panel2.Controls.AddRange(new Control[]{taskArea,entry,taskHeader});
  foreach(var task in notebook.Tasks)TaskRow(task);
  LayoutTasks();
  savedNote=NoteLabel("Local notebook");savedNote.Dock=DockStyle.Bottom;savedNote.Height=29;savedNote.ForeColor=Color.Silver;savedNote.Font=Font;
