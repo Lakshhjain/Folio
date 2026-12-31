@@ -24,6 +24,10 @@ The notebook is shared across tabs and saves automatically. You can also paste a
 2. Drag a PDF into the window. Choose **Split** to open a second PDF beside it. Click either pane to direct the toolbar to that document.
 3. Choose **Open folder** to list PDFs without opening them all. Drag a file up or down in the sidebar to reorder its open tab too.
 
+### Windows will warn you
+
+Folio isn't code-signed, so Windows will likely show "Windows protected your PC" the first time you run it. Click **More info**, then **Run anyway**. Your browser may also warn when you download it, in which case click **Keep**. Code signing costs money and this is free, so the warnings stay for now.
+
 ## Reading and navigation
 
 | Action | Shortcut |
