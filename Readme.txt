@@ -1,4 +1,4 @@
-Folio 4.4.0  |  Windows 10 and 11 x64
+Folio 4.5.0  |  Windows 10 and 11 x64
 
 If an old taskbar pin still shows a generic icon, unpin it and pin the new Folio.exe.
 Close any earlier version, extract the ZIP, and open Folio.exe. Keep your original files where they are. The reader uses the same local session and notes as Folio 2 and 3.
@@ -39,6 +39,8 @@ Close subject tabs keeps the saved group in the library. Only the last active ta
 
 Tabs
 
+Press Ctrl+Shift+T to reopen the last closed tab, even after drawing or moving a tab. Repeat to restore earlier closures in this session. You can also click Reopen closed tab at the bottom of the reader, right-click a tab, or open the tabs menu. When you close a group of tabs together, they reopen together.
+
 Undo (Ctrl+Z) and Redo (Ctrl+Y or Ctrl+Shift+Z) cover tab moves, grouping, sidebar reordering, closing tabs and annotations in the active document. Hover over either arrow to see the next action. A dimmed arrow means there is nothing to undo or redo. Undoing a close restores the original tab positions, including a split view. Folio remembers up to 100 tab actions until you exit. Annotation history follows each document when you switch tabs.
 Tab titles wrap to show the entire filename. Use the wheel or arrows to browse the remaining tabs.
 Hold Shift and drag to reorder tabs without creating a group. Use Ctrl+Shift+Page Up or Page Down, or right-click a tab and choose Move left or Move right.
@@ -51,6 +53,8 @@ Page navigation, zoom and page layout are on the upper toolbar. Click the palett
 The app restores open tabs on launch. Select Open at Windows sign-in in the sidebar if you want automatic launch. Uncheck before moving or removing the executable.
 
 Keep the files in their original locations. To back up your library, copy the original files and the folder %LOCALAPPDATA%\FolioReader with the app closed. Session and annotation XML files are local and unencrypted. Annotations appear only in Folio. Moving, renaming or replacing a file can disconnect or misalign its notes.
+
+Select Pen, Highlight or Text. Click the colour dot, the size value or the active tool again to open the palette. Choose a dot or Custom, then drag the slider from 1 to 48 px. The preview updates as you drag. Click outside to dismiss the palette.
 
 The flat-ended highlighter tints the page while keeping black text black. Pen and Highlight have separate colours and sizes. Hold Shift while drawing for horizontal lines. Text adds a single line. Erase removes a whole annotation. Hand or middle-drag pans. Ctrl+wheel zooms, click the percentage to reset. Ctrl+G then Enter jumps to a page. Ctrl+Tab cycles tabs and Ctrl+W closes one.
 
