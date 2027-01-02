@@ -2,9 +2,13 @@
 
 A Windows PDF reader for studying. Keep a question paper on the left and your notes on the right. Scroll each PDF independently, mark up a passage, and come back to the same page tomorrow.
 
-**[Download Folio 4.10.0 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.10.0-Windows.zip)** | [Changes](#changes-in-4100) | [User guide](Readme.txt)
+**[Download Folio 4.10.1 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.10.1-Windows.zip)** | [Changes](#changes-in-4101) | [User guide](Readme.txt)
 
 ![Folio comparing practice questions and highlighted digital communication notes in split view](docs/folio.png)
+
+## Changes in 4.10.1
+
+- Fixed black strips and stray marks under checkboxes when scrolling or resizing lists in Notes and list tabs. Wrapped tasks keep the checkbox aligned with the first line.
 
 ## Changes in 4.10.0
 

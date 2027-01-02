@@ -429,21 +429,49 @@ partial class Folio {
         public void AlignLine(int height) { lineOffset=Math.Max(0,(height-27)/2);Invalidate(); }
         public PageCheck() {
             Cursor=Cursors.Hand;
-            SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer,true);
+            SetStyle(ControlStyles.UserPaint | ControlStyles.Opaque | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw,true);
         }
+#if TEST
+        public void VerifyPaint() {
+            using(var surface=new Bitmap(Width,Height))
+            using(var g=Graphics.FromImage(surface)) {
+                foreach(var clip in new[]{ClientRectangle,new Rectangle(0,33,Width,Height-33)}) {
+                    g.ResetClip();
+                    g.Clear(Color.Magenta);
+                    g.SetClip(clip);
+                    using(var paint=new PaintEventArgs(g,clip))OnPaint(paint);
+                    for(int y=clip.Top;y<Height;y++)
+                        for(int x=0;x<Width;x++)
+                            if((y<9 || y>=34 || x>=26) && surface.GetPixel(x,y).ToArgb()!=BackColor.ToArgb())
+                                throw new Exception("Stale checkbox background at "+x+","+y);
+                }
+            }
+        }
+#endif
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); over=true; Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); over=false; Invalidate(); }
         protected override void OnPaint(PaintEventArgs e) {
             var g=e.Graphics;
-            g.TranslateTransform(1,lineOffset);
-            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            Color stroke=over || Focused ? Color.WhiteSmoke : Color.FromArgb(128,128,128);
-            Round(g,new Rectangle(1,12,20,20),Checked?Color.FromArgb(137,193,247):stroke,5);
-            if (!Checked) Round(g,new Rectangle(3,14,16,16),BackColor,4);
-            else using(var pen=new Pen(pagePaper,2.2f))
-                g.DrawLines(pen,new[]{new Point(5,22),new Point(9,26),new Point(17,17)});
-            if (Focused && ShowFocusCues) using(var pen=new Pen(Color.LightSkyBlue,1))
-                g.DrawRectangle(pen,0,10,23,23);
+            // The checkbox occupies the full row height, including wrapped lines.
+            // Paint every invalidated pixel before drawing the first-line glyph.
+            using(var background=new SolidBrush(BackColor))
+                g.FillRectangle(background,e.ClipRectangle);
+            int y=12+lineOffset;
+            if(!e.ClipRectangle.IntersectsWith(new Rectangle(0,y-1,25,22)))return;
+            var state=g.Save();
+            try {
+                g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                bool keyboard=Focused && ShowFocusCues;
+                Color stroke=keyboard?Color.LightSkyBlue:over?Color.WhiteSmoke:Color.FromArgb(148,148,148);
+                Round(g,new Rectangle(2,y,20,20),Checked?(keyboard?Color.WhiteSmoke:Color.FromArgb(137,193,247)):stroke,6);
+                if(!Checked)Round(g,new Rectangle(4,y+2,16,16),BackColor,3);
+                else using(var pen=new Pen(BackColor,2.2f)) {
+                    pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+                    pen.LineJoin=System.Drawing.Drawing2D.LineJoin.Round;
+                    g.DrawLines(pen,new[]{new Point(6,y+10),new Point(10,y+14),new Point(18,y+5)});
+                }
+            } finally { g.Restore(state); }
         }
     }
 
@@ -491,7 +519,7 @@ partial class Folio {
         CheckBox check=null;
         if (heading) field.Font=RowFont(task);
         else {
-            check=new PageCheck();
+            check=new PageCheck { BackColor=row.BackColor };
             check.Dock=DockStyle.Left;
             check.Width=30;
             check.Checked=task.Done;
@@ -909,6 +937,11 @@ partial class Folio {
         int narrow=FieldAt(0).Height;
         if(narrow<80)throw new Exception("No wrap");
         TaskShot(notePanel,"wrapped");
+        var wrappedCheck=FieldAt(0).Parent.Parent.Controls.OfType<PageCheck>().Single();
+        wrappedCheck.VerifyPaint();
+        wrappedCheck.Checked=true;
+        wrappedCheck.VerifyPaint();
+        wrappedCheck.Checked=false;
         noteDock.Width=274;CheckWrap(0);
         MoveNotes();CheckWrap(0);
         MoveNotes();
@@ -918,6 +951,9 @@ partial class Folio {
         CheckWrap(0);
         if(FieldAt(0).Height>=narrow)throw new Exception("No reflow");
         TaskShot(this,"tab480");
+        foreach(var row in taskRows.Controls.OfType<Panel>())
+            row.Controls.OfType<PageCheck>().Single().VerifyPaint();
+        Log("Checkbox background, partial repaint and wrapped rows OK");
         string id=book.Id;
         var saved=Read<Session>("session");
         if(saved.Current!=id||saved.Books.Single(b=>b.Id==id).ListId!=Read<Notebook>("notebook").Current.Id)throw new Exception("Restore ID");

@@ -1,4 +1,4 @@
-Folio 4.10.0  |  Windows 10 and 11 x64
+Folio 4.10.1  |  Windows 10 and 11 x64
 
 If an old taskbar pin still shows a generic icon, unpin it and pin the new Folio.exe.
 Close any earlier version, extract the ZIP, and open Folio.exe. Keep your original files where they are. The reader uses the same local session and notes as Folio 2 and 3.
