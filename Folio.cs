@@ -141,11 +141,6 @@ class DarkMenu:ToolStripProfessionalRenderer{
  using(var b=new SolidBrush(e.Item.Selected?Color.FromArgb(63,63,63):e.Item.BackColor))e.Graphics.FillRectangle(b,new Rectangle(Point.Empty,e.Item.Size));}
  protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){e.TextColor=e.Item.BackColor.GetBrightness()>.55?Color.Black:Color.WhiteSmoke;base.OnRenderItemText(e);}
 }
-public class Notebook{ public string Draft="";
- private string text="";
- public string Text{get{return text;}set{text=(value??"").Replace("\r\n","\n").Replace("\n","\r\n");}}
- public List<NoteTask> Tasks=new List<NoteTask>();
-}
 public class NoteTask{public string Text;public bool Done;}
 partial class Folio:Form,IMessageFilter{
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FolioReader");
@@ -366,13 +361,13 @@ partial class Folio:Form,IMessageFilter{
  };
  side.Controls.Add(list);side.SetFlowBreak(list,true);
  }
- string Ask(string title,string value){
+ string Ask(string title,string value,Form owner=null){
  using(var d=new Form{Text=title,ClientSize=new Size(375,105),FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterParent,Font=Font,BackColor=dark,MinimizeBox=false,MaximizeBox=false}){
  var field=new TextBox{BackColor=bar,ForeColor=ForeColor,Left=16,Top=15,Width=341,Text=value};
  var ok=Btn("Save",88,()=>{});ok.Location=new Point(269,55);ok.DialogResult=DialogResult.OK;
  var cancel=Btn("Cancel",90,()=>{});cancel.Location=new Point(170,55);cancel.DialogResult=DialogResult.Cancel;
  int on=1;DwmSetWindowAttribute(d.Handle,20,ref on,4);d.CancelButton=cancel;ok.BackColor=select;d.Controls.AddRange(new Control[]{field,ok,cancel});d.AcceptButton=ok;
- return d.ShowDialog(this)==DialogResult.OK?field.Text.Trim():"";}
+ return d.ShowDialog(owner??this)==DialogResult.OK?field.Text.Trim():"";}
  }
  const string Pictures="*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.gif;*.tif;*.tiff;*.webp";
  const string FileFilter="PDFs and images|*.pdf;"+Pictures+"|Images|"+Pictures+"|PDF documents|*.pdf";
@@ -1014,7 +1009,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  splitButton=Btn("Split",68,ChooseSplit);splitButton.Top=5;splitButton.BackColor=Color.FromArgb(38,38,38);splitButton.ForeColor=accent;
  tip.SetToolTip(splitButton,"Read two files side by side  (Ctrl+Shift+S)");
  notesButton=Btn("Notes",72,ToggleNotes);notesButton.Top=5;notesButton.ForeColor=accent;notesButton.BackColor=splitButton.BackColor;
- tip.SetToolTip(notesButton,"Notes and to-do list  (Ctrl+N)");
+ tip.SetToolTip(notesButton,"Notes and to-do lists  (Ctrl+N)");
  top.Controls.AddRange(new Control[]{strip,menu,add,prev,next,list,splitButton,notesButton});
  foreach(Button b in new[]{menu,add,prev,next,list}){b.BackColor=dark;b.Top=5;}
  top.Resize+=delegate{menu.Left=5;prev.Left=47;next.Left=top.Width-429;add.Left=top.Width-389;list.Left=top.Width-349;splitButton.Left=top.Width-307;notesButton.Left=top.Width-233;strip.SetBounds(90,0,Math.Max(1,top.Width-522),top.Height);};
@@ -1856,7 +1851,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  }
  [DllImport("user32.dll")]static extern IntPtr GetActiveWindow();
  [DllImport("user32.dll")]static extern IntPtr GetDlgItem(IntPtr dialog,int id);
- void AnswerClearTasks(DialogResult answer){
+ void AnswerClearTasks(DialogResult answer,Action action=null){
  // Only click a button in the modal dialog on this test's UI thread.
  using(var timer=new Timer{Interval=50}){
  bool answered=false;
@@ -1868,7 +1863,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  timer.Stop();answered=true;
  SendMessage(button,0xF5,IntPtr.Zero,IntPtr.Zero);
  };
- timer.Start();clearTasksButton.PerformClick();
+ timer.Start();if(action==null)clearTasksButton.PerformClick();else action();
  if(!answered)throw new Exception("Missing clear confirmation");
  }
  }
@@ -1989,15 +1984,15 @@ Item(m,"Add PDFs…",()=>Pick(g));
  check.Checked=true;
  taskRail.Go(int.MaxValue);
  AnswerClearTasks(DialogResult.No);
- if(taskRows.Controls.Count!=30||notebook.Tasks.Count!=30||!field.Font.Strikeout)throw new Exception("Cancel clear");
+ if(taskRows.Controls.Count!=30||CurrentList.Tasks.Count!=30||!field.Font.Strikeout)throw new Exception("Cancel clear");
  MoveNotes();
  AnswerClearTasks(DialogResult.Yes);
  if(!row.IsDisposed||taskRows.Controls.Count!=0||taskRows.Top!=0||clearTasksButton.Enabled||!taskTitle.Text.EndsWith("0 / 0"))throw new Exception("Clear tasks");
  FlushNotes();
  var copy=Read<Notebook>("notebook");
- if(copy.Tasks.Count!=0||copy.Text!="Keep this note"||copy.Draft!="Keep this draft")throw new Exception("Clear save");
+ if(copy.Current.Tasks.Count!=0||copy.Text!="Keep this note"||copy.Current.Draft!="Keep this draft")throw new Exception("Clear save");
  AddTask();
- if(!clearTasksButton.Enabled||taskRows.Controls.Count!=1||notebook.Tasks.Single().Text!=copy.Draft)throw new Exception("Add after clear");
+ if(!clearTasksButton.Enabled||taskRows.Controls.Count!=1||CurrentList.Tasks.Single().Text!=copy.Current.Draft)throw new Exception("Add after clear");
  MoveNotes();
  Log("Task strikeout, reopen, cancel, clear, scroll reset, saved note and draft, add again OK");
  }
@@ -2006,6 +2001,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  try{
  #if TEST
  if(args.Contains("--reader-tools")){await CheckReaderTools();Close();return;}
+ if(args.Contains("--lists")){CheckLists();Close();return;}
  if(args.Contains("--tasks")){CheckTasks();Close();return;}
  if(args.Contains("--selection")){await CheckSelection();Close();return;}
  if(args.Contains("--tab-history")){await CheckTabHistory();Close();return;}
@@ -2044,7 +2040,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  taskRows.Controls[1].Controls.OfType<CheckBox>().First().Checked=true;
  await Task.Delay(600);
  var copy=Read<Notebook>("notebook");
- if(copy.Text!=editor.Text||copy.Tasks.Count!=2||!copy.Tasks[0].Done)throw new Exception("Save");
+ if(copy.Text!=editor.Text||copy.Current.Tasks.Count!=2||!copy.Current.Tasks[0].Done)throw new Exception("Save");
  await Ready();
  using(var pic=new Bitmap(Width,Height)){DrawToBitmap(pic,new Rectangle(0,0,Width,Height));pic.Save("work/notes43.png");}
  MoveNotes();await Task.Delay(150);
@@ -2262,12 +2258,14 @@ partial class Folio{
  noteRail.Invalidate();
  }
  void LayoutTasks(){
- taskRows.Size=new Size(taskViewport.ClientSize.Width,6+TaskHeight*taskRows.Controls.Count);
- taskRail.Go(-taskRows.Top);
+ taskRail.Go(taskOffset);
+ DisplayTasks(false);
  }
  void RevealTask(Control row){
- if(row.Top+taskRows.Top<0)taskRail.Go(row.Top);
- else if(row.Bottom+taskRows.Top>taskViewport.Height)taskRail.Go(row.Bottom-taskViewport.Height);
+ if(renderingTasks)return;
+ int top=firstTask*TaskHeight+row.Top;
+ if(top<taskOffset)taskRail.Go(top);
+ else if(top+row.Height>taskOffset+taskViewport.Height)taskRail.Go(top+row.Height-taskViewport.Height);
  }
  [DllImport("user32.dll")]static extern IntPtr WindowFromPoint(Point point);
  bool IMessageFilter.PreFilterMessage(ref Message m){
@@ -2364,20 +2362,19 @@ partial class Folio{
  return new TextBox{AccessibleName=name,Text=text,BackColor=paper,ForeColor=ink,BorderStyle=BorderStyle.None,Dock=DockStyle.Fill,MaxLength=0};
  }
  void CountTasks(){
- taskTitle.Text="To-do   "+notebook.Tasks.Count(t=>t.Done)+" / "+notebook.Tasks.Count;
- clearTasksButton.Enabled=notebook.Tasks.Count>0;
+ listPicker.Text="  \u25BE   "+CurrentList.Name;
+ listPicker.AccessibleName="Switch list: "+CurrentList.Name;
+ tip.SetToolTip(listPicker,"Switch list: "+CurrentList.Name);
+ taskTitle.Text="To-do   "+CurrentList.Tasks.Count(t=>t.Done)+" / "+CurrentList.Tasks.Count;
+ clearTasksButton.Enabled=CurrentList.Tasks.Count>0;
  }
  void ClearTasks(){
- if(notebook.Tasks.Count==0)return;
- if(MessageBox.Show(taskSection.FindForm(),"Clear all tasks from the shared to-do list? This includes unfinished tasks.",
+ if(CurrentList.Tasks.Count==0)return;
+ if(MessageBox.Show(taskSection.FindForm(),"Clear all tasks from \""+CurrentList.Name+"\"? This includes unfinished tasks.",
  "Folio",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
  draft.Focus();
- taskRows.SuspendLayout();
- try{
- notebook.Tasks.Clear();
- for(int i=taskRows.Controls.Count-1;i>=0;i--)taskRows.Controls[i].Dispose();
- }finally{taskRows.ResumeLayout();}
- LayoutTasks();CountTasks();ChangeNotes();
+ CurrentList.Tasks.Clear();
+ ResetTasks(0);ChangeNotes();
  }
  void StyleTask(TextBox field,bool done){
  field.Font=done?completedTaskFont:notePanel.Font;
@@ -2387,15 +2384,15 @@ partial class Folio{
  var row=new Panel{Dock=DockStyle.Top,Height=TaskHeight,Padding=new Padding(0,4,0,4)};
  row.Enter+=delegate{RevealTask(row);};
  var check=new CheckBox{Dock=DockStyle.Left,Width=26,Checked=task.Done,AccessibleName="Complete "+task.Text};
- var field=NoteField("Edit task",task.Text);
+ var field=NewTaskField("Edit task",task.Text);
  var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,5,0,0)};
  body.Controls.Add(field);
  StyleTask(field,task.Done);
- field.TextChanged+=delegate{task.Text=field.Text;check.AccessibleName="Complete "+task.Text;ChangeNotes();};
- check.CheckedChanged+=delegate{task.Done=check.Checked;StyleTask(field,task.Done);CountTasks();ChangeNotes();};
+ field.TextChanged+=delegate{ForgetPaste();task.Text=field.Text;check.AccessibleName="Complete "+task.Text;ChangeNotes();};
+ check.CheckedChanged+=delegate{ForgetPaste();task.Done=check.Checked;StyleTask(field,task.Done);CountTasks();ChangeNotes();};
  var remove=NoteButton("×",30,()=>{
  if(MessageBox.Show(row.FindForm(),"Remove this task?","Folio",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
- notebook.Tasks.Remove(task);row.Dispose();LayoutTasks();CountTasks();ChangeNotes();
+ draft.Focus();CurrentList.Tasks.Remove(task);ResetTasks(taskOffset);ChangeNotes();
  });
  remove.AccessibleName="Remove task";remove.ForeColor=Color.Silver;
  row.Controls.AddRange(new Control[]{body,check,remove});taskRows.Controls.Add(row);row.BringToFront();
@@ -2403,8 +2400,7 @@ partial class Folio{
  void AddTask(){
  if(draft.Text.Trim().Length>0){
  var task=new NoteTask{Text=draft.Text.Trim()};
- notebook.Tasks.Add(task);TaskRow(task);draft.Clear();CountTasks();ChangeNotes();
- LayoutTasks();RevealTask(taskRows.Controls[0]);
+ CurrentList.Tasks.Add(task);draft.Clear();ResetTasks(int.MaxValue);ChangeNotes();
  }
  draft.Focus();
  }
@@ -2417,7 +2413,7 @@ partial class Folio{
  close.AccessibleName="Close notes";
  pop=NoteButton("Pop out",78,MoveNotes);
  header.Controls.AddRange(new Control[]{NoteLabel("Notes"),pop,close});
- var sections=new SplitContainer{Size=new Size(300,420),Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,SplitterDistance=226,SplitterWidth=5,BackColor=Color.FromArgb(52,56,63),Panel1MinSize=60,Panel2MinSize=115,TabStop=false};
+ var sections=new SplitContainer{Size=new Size(300,420),Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,SplitterDistance=226,SplitterWidth=5,BackColor=Color.FromArgb(52,56,63),Panel1MinSize=60,Panel2MinSize=159,TabStop=false};
  taskSection=sections.Panel2;
  sections.Panel1.BackColor=sections.Panel2.BackColor=paper;
  sections.Panel1.Padding=new Padding(2,9,2,8);
@@ -2433,29 +2429,35 @@ partial class Folio{
  sections.Panel1.Controls.AddRange(new Control[]{editor,noteRail});
  var taskHeader=new Panel{Dock=DockStyle.Top,Height=38};
  taskTitle=NoteLabel("");
- clearTasksButton=NoteButton("Clear all",78,ClearTasks);
+ var newList=NoteButton("+ New list",85,()=>NameList(true));
+ clearTasksButton=NoteButton("Clear all",72,ClearTasks);
  clearTasksButton.AccessibleName="Clear all tasks";
- taskHeader.Controls.AddRange(new Control[]{taskTitle,clearTasksButton});
+ taskHeader.Controls.AddRange(new Control[]{taskTitle,newList,clearTasksButton});
+ var listBar=ListBar();
  CountTasks();
  var entry=new Panel{Dock=DockStyle.Top,Height=36,BackColor=select,Padding=new Padding(1)};
  var input=new Panel{Dock=DockStyle.Fill,Padding=new Padding(9,7,0,0),BackColor=paper};
- draft=NoteField("New task",notebook.Draft);input.Controls.Add(draft);
- draft.TextChanged+=delegate{notebook.Draft=draft.Text;ChangeNotes();};
+ draft=NewTaskField("New task",CurrentList.Draft);input.Controls.Add(draft);
+ tip.SetToolTip(draft,"Type a task or paste a list (Ctrl+V)");
+ draft.TextChanged+=delegate{CurrentList.Draft=draft.Text;ChangeNotes();};
  draft.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;AddTask();}};
  var add=NoteButton("+ Add",64,AddTask);add.BackColor=select;
  entry.Controls.AddRange(new Control[]{input,add});
  var taskArea=new Panel{Dock=DockStyle.Fill};
  taskViewport=new Panel{Dock=DockStyle.Fill};
  taskRows=new Panel{Padding=new Padding(0,6,0,0)};
- taskRail=new NoteRail("Scroll tasks",()=>taskRows.Height,()=>taskViewport.Height,()=>-taskRows.Top,n=>taskRows.Top=-n);
+ taskRail=new NoteRail("Scroll tasks",()=>TaskExtent,()=>taskViewport.Height,()=>taskOffset,n=>{taskOffset=n;DisplayTasks(false);});
  taskViewport.Controls.Add(taskRows);
  taskViewport.Resize+=delegate{LayoutTasks();};
  taskArea.Controls.AddRange(new Control[]{taskViewport,taskRail});
- sections.Panel2.Controls.AddRange(new Control[]{taskArea,entry,taskHeader});
- foreach(var task in notebook.Tasks)TaskRow(task);
+ sections.Panel2.Controls.AddRange(new Control[]{taskArea,entry,listBar,taskHeader});
  LayoutTasks();
- savedNote=NoteLabel("Local notebook");savedNote.Dock=DockStyle.Bottom;savedNote.Height=29;savedNote.ForeColor=Color.Silver;savedNote.Font=Font;
- notePanel.Controls.AddRange(new Control[]{sections,header,savedNote});
+ savedNote=NoteLabel("Local notebook");savedNote.ForeColor=Color.Silver;savedNote.Font=Font;
+ var footer=new Panel{Dock=DockStyle.Bottom,Height=31};
+ savedNote.Dock=DockStyle.Fill;
+ undoPaste=NoteButton("Undo paste",139,UndoTaskPaste);undoPaste.Visible=false;
+ footer.Controls.AddRange(new Control[]{savedNote,undoPaste});
+ notePanel.Controls.AddRange(new Control[]{sections,header,footer});
  noteDock.Controls.Add(notePanel);
  noteTimer.Tick+=delegate{FlushNotes();};
  Application.AddMessageFilter(this);
@@ -2473,7 +2475,7 @@ partial class Folio{
  noteWindow.Activate();editor.Focus();return;
  }
  if(notebook==null){
- try{notebook=Read<Notebook>("notebook");}catch(Exception ex){MessageBox.Show(this,"Cannot open notes. "+ex.Message);return;}
+ try{notebook=Read<Notebook>("notebook");notebook.OpenLists();}catch(Exception ex){MessageBox.Show(this,"Cannot open notes. "+ex.Message);return;}
  BuildNotes();
  }
  if(noteDock.Visible&&!FlushNotes())return;

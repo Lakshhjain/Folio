@@ -1,14 +1,16 @@
-Folio 4.5.0  |  Windows 10 and 11 x64
+Folio 4.6.0  |  Windows 10 and 11 x64
 
 If an old taskbar pin still shows a generic icon, unpin it and pin the new Folio.exe.
 Close any earlier version, extract the ZIP, and open Folio.exe. Keep your original files where they are. The reader uses the same local session and notes as Folio 2 and 3.
 
-Notes and to-do list
+Notes and to-do lists
 
 Click Notes or press Ctrl+N to open the shared notebook beside the reader. Drag the left divider to resize it or the horizontal divider to adjust the task area. On narrow windows the library and notes take turns using the available space.
 Hover over Notes or To-do and use the wheel to scroll that section. When content overflows, drag the slim scrollbar or click above or below its handle to move one page. This works in both docked and floating notes.
-Type in the upper area. In the field below To-do, press Enter or click + Add to create a task. Click its text to edit, tick the checkbox to cross it off, or untick it to reopen it.
-Use the small cross to remove one task. Click Clear all and confirm to remove every task across all tabs, including unfinished tasks. Your notes and the draft in the New task field stay intact.
+Type regular notes in the upper area. Your previous checklist and draft are in My tasks. Click + New list to create a named list. Click the list name to switch lists or use the three dots to rename or delete the current list. Folio remembers the last list you opened.
+Type a task in Add or paste tasks and press Enter or click + Add. Paste text with Ctrl+V or right-click and choose Paste. Each nonblank line becomes a task. Folio also separates inline bullets and consecutive numbered points such as 1) Read 2) Revise. Checked boxes such as [x] stay checked. A plain paragraph without list markers becomes one task.
+Use Undo paste in the footer to remove the last batch before you edit tasks, import again or switch lists. Pasting a list keeps your draft. Pasting a single unmarked line into existing text edits that text.
+Click a task to edit it, tick to cross it off or untick to reopen it. Use the small cross to remove one task. Clear all asks before removing tasks in the selected list only. It keeps your notes, other lists and current draft.
 Click Pop out for a separate window that stays available when the reader is minimized. Click Dock to bring it back. Closing the notes window hides it. Exiting Folio closes both windows.
 Folio saves this notebook automatically across all tabs in %LOCALAPPDATA%\FolioReader\notebook.xml. This plain text XML file is unencrypted. Nothing is added to the PDF.
 The main window now supports native taskbar minimization.

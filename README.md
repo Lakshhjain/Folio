@@ -2,9 +2,15 @@
 
 A Windows PDF reader for studying. Keep a question paper on the left and your notes on the right. Scroll each PDF independently, mark up a passage, and come back to the same page tomorrow.
 
-**[Download Folio 4.5.0 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.5.0-Windows.zip)** | [Changes](#changes-in-450) | [User guide](Readme.txt)
+**[Download Folio 4.6.0 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.6.0-Windows.zip)** | [Changes](#changes-in-460) | [User guide](Readme.txt)
 
 ![Folio comparing practice questions and highlighted digital communication notes in split view](docs/folio.png)
+
+## Changes in 4.6.0
+
+- Press **Ctrl+N** and choose **+ New list**. Click the list name to switch, or use the three dots to rename or delete it. Your existing tasks and draft appear in **My tasks**.
+- Paste into **Add or paste tasks** with **Ctrl+V**. Each nonblank line becomes a task. Folio also splits inline bullets and consecutive numbered points. Markdown checkboxes such as `- [x] Read chapter 1` keep their completion state.
+- **Undo paste** removes the last batch before you change tasks or switch lists. **Clear all** applies only to the selected list. Each list remembers its own draft.
 
 ## Changes in 4.5.0
 
@@ -14,7 +20,7 @@ A Windows PDF reader for studying. Keep a question paper on the left and your no
 
 ## Changes in 4.4.0
 
-- Tick a task to cross it off. Untick it to reopen it. **Clear all** asks before removing every task in the shared notebook. Your notes and task draft stay intact.
+- Tick a task to cross it off. Untick it to reopen it. **Clear all** asks before removing every task in the list. Your notes and task draft stay intact.
 - Press **S** to select PDF text and **Ctrl+C** to copy it. Scanned pages use local Windows text recognition when available.
 - Undo and redo tab moves, grouping, tab closures and annotations with **Ctrl+Z** and **Ctrl+Y**.
 
@@ -57,6 +63,6 @@ To back up your library, close Folio and copy both the original PDFs and the Fol
 
 ## Build from source
 
-On Windows x64 with .NET Framework 4.8, open Command Prompt in this repository and run `build.cmd`. It compiles `Folio.cs`, `PdfText.cs`, `Selection.cs` and `InkOptions.cs` with the Windows PDF APIs and embeds `Folio.ico`. The resulting executable is `Folio.exe`. The PDFium binary used for text selection comes from [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries). Include [its licenses](PDFium-Licenses/) when redistributing the app.
+On Windows x64 with .NET Framework 4.8, open Command Prompt in this repository and run `build.cmd`. It compiles `Folio.cs`, `PdfText.cs`, `Selection.cs`, `InkOptions.cs` and `TaskLists.cs` with the Windows PDF APIs and embeds `Folio.ico`. The resulting executable is `Folio.exe`. The PDFium binary used for text selection comes from [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries). Include [its licenses](PDFium-Licenses/) when redistributing the app.
 
 [Report a bug](https://github.com/Lakshhjain/Folio/issues/new) with your Windows version, the steps to reproduce it, and what you expected. Please keep private documents and personal file paths out of public issues.
