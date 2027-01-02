@@ -2,9 +2,15 @@
 
 A Windows PDF reader for studying. Keep a question paper on the left and your notes on the right. Scroll each PDF independently, mark up a passage, and come back to the same page tomorrow.
 
-**[Download Folio 4.7.0 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.7.0-Windows.zip)** | [Changes](#changes-in-470) | [User guide](Readme.txt)
+**[Download Folio 4.8.0 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.8.0-Windows.zip)** | [Changes](#changes-in-480) | [User guide](Readme.txt)
 
 ![Folio comparing practice questions and highlighted digital communication notes in split view](docs/folio.png)
+
+## Changes in 4.8.0
+
+- Choose **Notes → Open as tab** for a dark page with a large title, outlined checkboxes and wrapping text. Add tasks at the bottom. Click the title to switch lists or use its three-dot menu for list actions.
+- Choose **+ Heading** to add a heading or subheading. You can also paste lines starting with `# Today` or `## Top priorities`. Only tasks count toward progress.
+- Hover over a row and open its three-dot menu to insert a heading above it or remove that row. Removing a heading keeps the tasks underneath.
 
 ## Changes in 4.7.0
 

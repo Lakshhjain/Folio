@@ -144,7 +144,11 @@ class DarkMenu:ToolStripProfessionalRenderer{
  using(var b=new SolidBrush(e.Item.Selected?Color.FromArgb(63,63,63):e.Item.BackColor))e.Graphics.FillRectangle(b,new Rectangle(Point.Empty,e.Item.Size));}
  protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){e.TextColor=e.Item.BackColor.GetBrightness()>.55?Color.Black:Color.WhiteSmoke;base.OnRenderItemText(e);}
 }
-public class NoteTask{public string Text;public bool Done;}
+public class NoteTask{
+ public string Text;
+ public bool Done;
+ [System.ComponentModel.DefaultValue(0)] public int Heading;
+}
 partial class Folio:Form,IMessageFilter{
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FolioReader");
  static bool test;
@@ -2292,7 +2296,7 @@ partial class Folio{
  }
  bool RouteWheel(Control target,int delta){
  if(target==null)return false;
- var list=taskSection;
+ var list=documentMode?taskPage:taskSection;
  if(target==list||list.Contains(target))taskRail.Wheel(delta,24);
  else if(notePanel.Contains(target))noteRail.Wheel(delta,1);
  else return false;
@@ -2379,28 +2383,30 @@ partial class Folio{
  return new TextBox{AccessibleName=name,Text=text,BackColor=paper,ForeColor=ink,BorderStyle=BorderStyle.None,Dock=DockStyle.Fill,MaxLength=0};
  }
  void CountTasks(){
- listPicker.Text="  \u25BE   "+CurrentList.Name;
+ listPicker.Text=(documentMode?"":"  \u25BE   ")+CurrentList.Name;
  listPicker.AccessibleName="Switch list: "+CurrentList.Name;
  tip.SetToolTip(listPicker,"Switch list: "+CurrentList.Name);
- taskTitle.Text="To-do   "+CurrentList.Tasks.Count(t=>t.Done)+" / "+CurrentList.Tasks.Count;
+ var count=TaskCount(CurrentList);
+ taskTitle.Text="To-do   "+count;
+ if(pageCount!=null)pageCount.Text=count+" complete";
  if(progressLine!=null)progressLine.Invalidate();
  clearTasksButton.Enabled=CurrentList.Tasks.Count>0;
  }
  void ClearTasks(){
  if(CurrentList.Tasks.Count==0)return;
- if(MessageBox.Show(taskSection.FindForm(),"Clear all tasks from \""+CurrentList.Name+"\"? This includes unfinished tasks.",
+ if(MessageBox.Show(taskSection.FindForm(),"Clear all tasks and headings from \""+CurrentList.Name+"\"? This includes unfinished tasks.",
  "Folio",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
  draft.Focus();
  CurrentList.Tasks.Clear();
  ResetTasks(0);ChangeNotes();
  }
  void StyleTask(TextBox field,bool done){
- field.Font=done?completedTaskFont:taskFont;
+ field.Font=done?(documentMode?pageDoneFont:completedTaskFont):BodyFont;
  field.ForeColor=done?Color.DarkGray:ink;
  }
  void AddTask(){
  if(draft.Text.Trim().Length>0){
- var task=new NoteTask{Text=draft.Text.Trim()};
+ var task=TaskPaste.FromLine(draft.Text.Trim());
  CurrentList.Tasks.Add(task);draft.Clear();ResetTasks(int.MaxValue);ChangeNotes();
  }
  draft.Focus();
@@ -2409,8 +2415,8 @@ partial class Folio{
  notePanel=new Panel{Dock=DockStyle.Fill,BackColor=paper,Padding=new Padding(14,6,14,6),Font=Font};
  taskMeasure.Font=taskFont;
  completedTaskFont=new Font(taskFont,FontStyle.Strikeout);
- listHeading=new Font("Segoe UI Semibold",22,GraphicsUnit.Pixel);
- notePanel.Disposed+=delegate{taskMeasure.Dispose();taskFont.Dispose();completedTaskFont.Dispose();listHeading.Dispose();};
+ InitPageFonts();
+ notePanel.Disposed+=delegate{taskMeasure.Dispose();taskFont.Dispose();completedTaskFont.Dispose();DisposePageFonts();};
  var header=new Panel{Dock=DockStyle.Top,Height=40};
  var close=NoteButton("×",30,()=>{if(noteWindow!=null)noteWindow.Close();else ToggleNotes();});
  close.AccessibleName="Close notes";
@@ -2432,7 +2438,7 @@ partial class Folio{
  editor.MouseUp+=delegate{noteRail.Invalidate();};
  editor.GotFocus+=delegate{noteRail.Invalidate();};
  sections.Panel1.Controls.AddRange(new Control[]{editor,noteRail});
- var taskHeader=new Panel{Dock=DockStyle.Top,Height=38};
+ taskHeader=new Panel{Dock=DockStyle.Top,Height=38};
  taskTitle=NoteLabel("");
  var newList=NoteButton("+ New list",85,()=>NameList(true));
  clearTasksButton=NoteButton("Clear all",72,ClearTasks);
@@ -2443,7 +2449,7 @@ partial class Folio{
  progressLine=new Panel{Dock=DockStyle.Top,Height=3,BackColor=Color.FromArgb(45,51,60)};
  progressLine.Paint+=DrawTaskProgress;
  progressLine.Resize+=delegate{progressLine.Invalidate();};
- var entry=new Panel{Dock=DockStyle.Top,Height=40,BackColor=select,Padding=new Padding(1)};
+ entry=new Panel{Dock=DockStyle.Top,Height=40,BackColor=select,Padding=new Padding(1)};
  var input=new Panel{Dock=DockStyle.Fill,Padding=new Padding(9,8,3,2),BackColor=paper};
  draft=NewTaskField("New task",CurrentList.Draft);input.Controls.Add(draft);
  tip.SetToolTip(draft,"Type a task or paste a list (Ctrl+V)");
@@ -2451,8 +2457,13 @@ partial class Folio{
  draft.Resize+=delegate{ResizeDraft();};
  taskSection.Resize+=delegate{ResizeDraft();};
  draft.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;AddTask();}};
- var add=NoteButton("+ Add",64,AddTask);add.BackColor=select;
- entry.Controls.AddRange(new Control[]{input,add});
+ addTaskButton=NoteButton("+ Add",64,AddTask);addTaskButton.BackColor=select;
+ headingButton=NoteButton("+ Heading",95,HeadingMenu);
+ headingButton.Visible=false;
+ headingButton.AccessibleName="Add heading or subheading";
+ tip.SetToolTip(headingButton,"Add heading or subheading");
+ addTaskButton.AccessibleName="Add task";
+ entry.Controls.AddRange(new Control[]{input,addTaskButton,headingButton});
  var taskArea=new Panel{Dock=DockStyle.Fill};
  taskViewport=new Panel{Dock=DockStyle.Fill};
  taskRows=new Panel{Padding=new Padding(0,6,0,0)};
@@ -2466,7 +2477,10 @@ partial class Folio{
  var footer=taskFooter=new Panel{Dock=DockStyle.Bottom,Height=31,BackColor=paper};
  savedNote.Dock=DockStyle.Fill;
  undoPaste=NoteButton("Undo paste",139,UndoTaskPaste);undoPaste.Visible=false;
- footer.Controls.AddRange(new Control[]{savedNote,undoPaste});
+ undoPaste.VisibleChanged+=delegate{SizePageControls();};
+ pageCount=NoteLabel("");pageCount.Dock=DockStyle.Right;pageCount.Width=155;
+ pageCount.TextAlign=ContentAlignment.MiddleRight;pageCount.Visible=false;
+ footer.Controls.AddRange(new Control[]{savedNote,undoPaste,pageCount});
  notePanel.Controls.AddRange(new Control[]{sections,header,footer});
  noteDock.Controls.Add(notePanel);
  noteTimer.Tick+=delegate{FlushNotes();};
