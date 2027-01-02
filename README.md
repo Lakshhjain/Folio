@@ -2,9 +2,16 @@
 
 A Windows PDF reader for studying. Keep a question paper on the left and your notes on the right. Scroll each PDF independently, mark up a passage, and come back to the same page tomorrow.
 
-**[Download Folio 4.8.0 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.8.0-Windows.zip)** | [Changes](#changes-in-480) | [User guide](Readme.txt)
+**[Download Folio 4.9.0 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.9.0-Windows.zip)** | [Changes](#changes-in-490) | [User guide](Readme.txt)
 
 ![Folio comparing practice questions and highlighted digital communication notes in split view](docs/folio.png)
+
+## Changes in 4.9.0
+
+- Select text in a list tab to use **Bold**, *Italic*, **Highlight** or **Equation**. In Notes, right-click a selection for the same tools. Click a task to edit its source and press Enter to read the result.
+- Paste tasks with Markdown or LaTeX. For example, `- [ ] Derive **maximum SNR** using $\rho_{\max}=\frac{2E}{N_0}$` displays a checkbox, bold text and a stacked fraction. Use `==important==` to highlight a phrase.
+- The offline math renderer supports common Greek letters, scripts, fractions, square roots and operators. It accepts `$...$`, `$$...$$`, `\(...\)` and `\[...\]`. Unsupported commands or very wide expressions can fall back to source text.
+- Use **Next open** to jump between unfinished tasks. While editing a row, press **Alt+Up/Down** to reorder it or **Ctrl+Enter** to toggle completion.
 
 ## Changes in 4.8.0
 
@@ -75,6 +82,6 @@ To back up your library, close Folio and copy both the original PDFs and the Fol
 
 ## Build from source
 
-On Windows x64 with .NET Framework 4.8, open Command Prompt in this repository and run `build.cmd`. It compiles `Folio.cs`, `PdfText.cs`, `Selection.cs`, `InkOptions.cs` and `TaskLists.cs` with the Windows PDF APIs and embeds `Folio.ico`. The resulting executable is `Folio.exe`. The PDFium binary used for text selection comes from [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries). Include [its licenses](PDFium-Licenses/) when redistributing the app.
+On Windows x64 with .NET Framework 4.8, open Command Prompt in this repository and run `build.cmd`. It compiles `Folio.cs`, `PdfText.cs`, `Selection.cs`, `InkOptions.cs`, `TaskLists.cs` and `TaskFormatting.cs` with the Windows PDF APIs and embeds `Folio.ico`. The resulting executable is `Folio.exe`. The PDFium binary used for text selection comes from [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries). Include [its licenses](PDFium-Licenses/) when redistributing the app.
 
 [Report a bug](https://github.com/Lakshhjain/Folio/issues/new) with your Windows version, the steps to reproduce it, and what you expected. Please keep private documents and personal file paths out of public issues.

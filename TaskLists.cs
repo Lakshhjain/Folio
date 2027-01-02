@@ -53,16 +53,17 @@ static class TaskPaste {
 
     // Explicit heading markers keep normal questions and unmarked prose intact.
     static int HeadingLevel(string text) {
-        return text.StartsWith("# ") ? 1 : text.StartsWith("## ") ? 2 : 0;
+        return text.StartsWith("# ") ? 1 : text.StartsWith("## ") ? 2 : text.StartsWith("### ") ? 3 : 0;
     }
     public static NoteTask FromLine(string text) {
         int level = HeadingLevel(text);
-        return new NoteTask { Text = level==0 ? text : text.Substring(level+1).Trim(), Heading=level };
+        return new NoteTask { Text = level==0 ? text : text.Substring(level+1).Trim(), Heading=Math.Min(2,level) };
     }
 
     public static List<NoteTask> Parse(string input, out bool marked) {
         var result = new List<NoteTask>();
         marked = false;
+        input=TaskTypesetter.ProtectMath(input,true);
         foreach (string raw in input.Split(new char[] {'\r','\n','\u2028','\u2029','\u0085'}, StringSplitOptions.RemoveEmptyEntries)) {
             string line = raw.Trim();
             if (HeadingLevel(line)!=0) {
@@ -72,7 +73,7 @@ static class TaskPaste {
             }
             int start = 0, previous = -1;
             bool done = false;
-            foreach (Match match in Marker.Matches(line)) {
+            foreach (Match match in Marker.Matches(TaskTypesetter.ProtectMath(line,false))) {
                 int number = IndexOfItem(match);
                 if (match.Index != 0) {
                     if (match.Groups["dash"].Success && !match.Groups["box"].Success) continue;
@@ -104,7 +105,7 @@ static class TaskPaste {
 
 // Intercept native Paste as well as keyboard shortcuts before a single-line
 // Windows edit control can discard everything after the first newline.
-sealed class TaskField : TextBox {
+sealed partial class TaskField : TextBox {
     public Func<string, bool> Import;
     public Func<string> ReadPaste = Clipboard.GetText;
 
@@ -127,6 +128,7 @@ sealed class TaskField : TextBox {
     }
 #endif
     protected override bool ProcessCmdKey(ref Message msg, Keys keys) {
+        if(Command!=null && Array.IndexOf(Hotkeys,keys)>=0){Command(keys);return true;}
         if ((keys == (Keys.Control | Keys.V) || keys == (Keys.Shift | Keys.Insert)) && PasteTasks()) return true;
         return base.ProcessCmdKey(ref msg, keys);
     }
@@ -238,6 +240,7 @@ partial class Folio {
         field.WordWrap = true;
         field.Font = taskFont;
         field.Import = value => ImportTasks(field, value);
+        WireFormatting(field);
         return field;
     }
     bool ImportTasks(TextBox field, string value) {
@@ -299,7 +302,10 @@ partial class Folio {
         taskMeasure.Width=Math.Max(32,measuredWidth-(task.Heading==0?TaskSides:30));
         taskMeasure.Text=task.Text;
         int lines=(int)SendMessage(taskMeasure.Handle,0xBA,IntPtr.Zero,IntPtr.Zero);
-        return Math.Max(1,lines)*taskMeasure.Font.Height+RowInset(task)+(documentMode?10:14);
+        var preview=typesetter.Layout(task.Text,taskMeasure.Font,taskMeasure.Width);
+        int height=Math.Max(1,lines)*taskMeasure.Font.Height;
+        if(preview!=null)height=Math.Max(height,preview.Height);
+        return height+RowInset(task)+(documentMode?10:14);
     }
     void MeasureList() {
         measuredWidth = taskViewport.ClientSize.Width;
@@ -317,6 +323,7 @@ partial class Folio {
         taskRail.Invalidate();
     }
     void ResetTasks(int offset, int revealIndex = -1) {
+        nextIndex=-1;
         ForgetPaste();
         CountTasks();
         MeasureList();
@@ -383,6 +390,8 @@ partial class Folio {
     // Keep a native checkbox for keyboard access and screen readers.
     sealed class PageCheck : CheckBox {
         bool over;
+        int lineOffset;
+        public void AlignLine(int height) { lineOffset=Math.Max(0,(height-27)/2);Invalidate(); }
         public PageCheck() {
             Cursor=Cursors.Hand;
             SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer,true);
@@ -391,6 +400,7 @@ partial class Folio {
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); over=false; Invalidate(); }
         protected override void OnPaint(PaintEventArgs e) {
             var g=e.Graphics;
+            g.TranslateTransform(0,lineOffset);
             g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             Color stroke=over || Focused ? Color.WhiteSmoke : Color.FromArgb(128,128,128);
             Round(g,new Rectangle(1,12,20,20),Checked?Color.FromArgb(157,203,249):stroke,7);
@@ -421,6 +431,11 @@ partial class Folio {
     }
     void RowMenu(Button source,NoteTask task,int index,Action remove) {
         ShowOptions(source, menu=>{
+            Item(menu,"Move up      Alt+Up",()=>MoveTask(index,-1));
+            Item(menu,"Move down    Alt+Down",()=>MoveTask(index,1));
+            menu.Items[0].Enabled=index>0;
+            menu.Items[1].Enabled=index+1<CurrentList.Tasks.Count;
+            menu.Items.Add(new ToolStripSeparator());
             Item(menu,"Insert heading above...",()=>InsertHeading(index,1));
             Item(menu,"Insert subheading above...",()=>InsertHeading(index,2));
             menu.Items.Add(new ToolStripSeparator());
@@ -491,6 +506,7 @@ partial class Folio {
             }
             action.GotFocus+=hover; action.LostFocus+=hover;
         }
+        WirePreview(field,body,task,index,check,action);
         taskRows.Controls.Add(row);
         row.BringToFront();
     }
@@ -515,6 +531,7 @@ partial class Folio {
     void SizePageControls() {
         if (!documentMode) return;
         int width=taskPage.DisplayRectangle.Width;
+        SizeFormatting(width);
         listPicker.Font=width<520 ? subsectionFont : listHeading;
         listPicker.Parent.Height=width<520 || taskPage.Height<500 ? 58 : 72;
         addTaskButton.Text=width<290 ? "+" : "+ Add";
@@ -532,7 +549,10 @@ partial class Folio {
         var hover=page?Color.FromArgb(36,36,36):select;
         taskSection.SuspendLayout();
         try {
-            taskHeader.Visible=progressLine.Visible=openListButton.Visible=!page;
+            taskHeader.Visible=openListButton.Visible=!page;
+            formatBar.Visible=page;
+            progressLine.Height=page?2:3;
+            progressLine.BackColor=page?Color.FromArgb(45,45,45):Color.FromArgb(45,51,60);
             taskSection.BackColor=taskFooter.BackColor=listMore.BackColor=undoPaste.BackColor=surface;
             listPicker.BackColor=page?surface:Color.FromArgb(37,41,48);
             listPicker.FlatAppearance.MouseOverBackColor=listMore.FlatAppearance.MouseOverBackColor=hover;
@@ -547,6 +567,7 @@ partial class Folio {
             addTaskButton.Text="+ Add";
             addTaskButton.Width=64;
             entry.Dock=page?DockStyle.Bottom:DockStyle.Top;
+            taskSection.Controls.SetChildIndex(progressLine,page?2:taskSection.Controls.Count-1);
             draft.Font=page?smallHeading:taskFont;
             draft.BackColor=draft.Parent.BackColor=page?Color.FromArgb(34,34,34):paper;
             draft.Parent.Padding=page?new Padding(12,10,2,3):new Padding(9,8,3,2);
@@ -815,6 +836,7 @@ partial class Folio {
         RemoveListTab(sample);
         FlushNotes();
         Log("Document layout, editable headings, count, check and saved hierarchy OK");
+        CheckFormatting();
     }
 
     void CheckTaskRestart() {

@@ -1,4 +1,4 @@
-Folio 4.8.0  |  Windows 10 and 11 x64
+Folio 4.9.0  |  Windows 10 and 11 x64
 
 If an old taskbar pin still shows a generic icon, unpin it and pin the new Folio.exe.
 Close any earlier version, extract the ZIP, and open Folio.exe. Keep your original files where they are. The reader uses the same local session and notes as Folio 2 and 3.
@@ -20,6 +20,17 @@ Click a task to edit it, tick to cross it off or untick to reopen it. Use the sm
 Click Pop out for a separate window that stays available when the reader is minimized. Click Dock to bring it back. Closing the notes window hides it. Exiting Folio closes both windows.
 Folio saves this notebook automatically across all tabs in %LOCALAPPDATA%\FolioReader\notebook.xml. This plain text XML file is unencrypted. Nothing is added to the PDF.
 The main window now supports native taskbar minimization.
+
+Formatting tasks
+
+Click a task to edit the original text. Press Enter or click away to see the formatted task in Notes or in its tab. In the new task field, press Enter to add the task.
+Select words and use the toolbar in a list tab, or right-click selected text. Ctrl+B makes **bold** text, Ctrl+I makes *italic* text, Ctrl+Shift+H adds ==highlighting==, and Ctrl+Shift+E adds an equation. Use the same command to unwrap a selection. The right-click menu also offers code and strikethrough.
+Paste a list with Markdown and math, for example
+# Revision
+- [ ] Derive **maximum SNR** for a ==matched filter== using $\rho_{\max}=\frac{2E}{N_0}$.
+- [ ] Review $x^2$ and $\sqrt{x}$.
+Use $...$, $$...$$, \(...\) or \[...\] for equations. The offline renderer supports common symbols, Greek letters, fractions, square roots, integrals, superscripts and subscripts. It handles a subset of LaTeX. Unsupported commands and very wide formulas can appear as source. No external TeX software is needed.
+While editing a task, use Alt+Up or Alt+Down to move the row and Ctrl+Enter to toggle completion. The row menu in a tab also has move commands. Next open jumps between unfinished tasks.
 
 Selecting PDF text
 

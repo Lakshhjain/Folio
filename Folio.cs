@@ -2388,6 +2388,7 @@ partial class Folio{
  tip.SetToolTip(listPicker,"Switch list: "+CurrentList.Name);
  var count=TaskCount(CurrentList);
  taskTitle.Text="To-do   "+count;
+ nextOpen.Enabled=CurrentList.Tasks.Any(t=>t.Heading==0&&!t.Done);
  if(pageCount!=null)pageCount.Text=count+" complete";
  if(progressLine!=null)progressLine.Invalidate();
  clearTasksButton.Enabled=CurrentList.Tasks.Count>0;
@@ -2416,6 +2417,7 @@ partial class Folio{
  taskMeasure.Font=taskFont;
  completedTaskFont=new Font(taskFont,FontStyle.Strikeout);
  InitPageFonts();
+ BuildFormatting();
  notePanel.Disposed+=delegate{taskMeasure.Dispose();taskFont.Dispose();completedTaskFont.Dispose();DisposePageFonts();};
  var header=new Panel{Dock=DockStyle.Top,Height=40};
  var close=NoteButton("×",30,()=>{if(noteWindow!=null)noteWindow.Close();else ToggleNotes();});
@@ -2469,9 +2471,11 @@ partial class Folio{
  taskRows=new Panel{Padding=new Padding(0,6,0,0)};
  taskRail=new NoteRail("Scroll tasks",()=>TaskExtent,()=>taskViewport.Height,()=>taskOffset,n=>{taskOffset=n;DisplayTasks(false);});
  taskViewport.Controls.Add(taskRows);
+ taskViewport.MouseDown+=delegate{draft.Focus();};
+ taskRows.MouseDown+=delegate{draft.Focus();};
  taskViewport.Resize+=delegate{LayoutTasks();};
  taskArea.Controls.AddRange(new Control[]{taskViewport,taskRail});
- taskSection.Controls.AddRange(new Control[]{taskArea,entry,listBar,taskHeader,progressLine});
+ taskSection.Controls.AddRange(new Control[]{taskArea,entry,formatBar,listBar,taskHeader,progressLine});
  LayoutTasks();
  savedNote=NoteLabel("Local notebook");savedNote.ForeColor=Color.Silver;savedNote.Font=Font;
  var footer=taskFooter=new Panel{Dock=DockStyle.Bottom,Height=31,BackColor=paper};
