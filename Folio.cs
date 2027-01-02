@@ -88,7 +88,10 @@ public class Book{ public string Group;
  public string FileName,Id=Guid.NewGuid().ToString("N");
  public int Page,Cols=1,Turns;
  public float Zoom=1,Offset,Pan;
- public string Title{get{return Path.GetFileNameWithoutExtension(FileName);}}
+ public string ListId,ListName;
+ public bool IsList{get{return ListId!=null;}}
+ public string Caption{get{return IsList?ListName:Path.GetFileName(FileName);}}
+ public string Title{get{return IsList?ListName:Path.GetFileNameWithoutExtension(FileName);}}
 }
 public class Subject{public string Folder;public string Id=Guid.NewGuid().ToString("N"); public bool Folded;public string Name; public List<string> Files=new List<string>();}
 public class Session{
@@ -258,7 +261,7 @@ partial class Folio:Form,IMessageFilter{
  var g=state.Groups.Find(x=>String.Equals(x.Folder,path,StringComparison.OrdinalIgnoreCase));
  if(g==null){g=new Subject{Name=new DirectoryInfo(path).Name,Folder=path};state.Groups.Add(g);}
  var byPath=new Dictionary<string,Book>(StringComparer.OrdinalIgnoreCase);
- foreach(var b in state.Books)byPath[b.FileName]=b;
+ foreach(var b in state.Books)if(!b.IsList)byPath[b.FileName]=b;
  var matching=new List<string>();
  foreach(string file in files){
  Book b;
@@ -268,7 +271,7 @@ partial class Folio:Form,IMessageFilter{
  // Keep manual additions from outside the folder. Never discard reading history.
  var found=new HashSet<string>(matching);foreach(var id in g.Files){
  var b=FindBook(id);if(b==null)continue;
- if(!String.Equals(Path.GetDirectoryName(b.FileName),path,StringComparison.OrdinalIgnoreCase))matching.Add(id);
+ if(b.IsList||!String.Equals(Path.GetDirectoryName(b.FileName),path,StringComparison.OrdinalIgnoreCase))matching.Add(id);
  else if(b.Group==g.Id&&!found.Contains(id))b.Group="";
  }
  var available=new HashSet<string>(matching);
@@ -336,7 +339,7 @@ partial class Folio:Form,IMessageFilter{
  if(!dragged){dragged=true;hot=-1;list.Cursor=Cursors.SizeNS;tip.SetToolTip(list,null);}
  mouseY=e.Y;tick.Enabled=mouseY<16||mouseY>list.Height-16;update();return;
  }
- int i=first+e.Y/32;if(i>=0&&i<g.Files.Count&&i!=hot){hot=i;tip.SetToolTip(list,FindBook(g.Files[i]).FileName+"\nDrag to reorder or right-click for move options.");list.Invalidate();}};
+ int i=first+e.Y/32;if(i>=0&&i<g.Files.Count&&i!=hot){hot=i;tip.SetToolTip(list,(FindBook(g.Files[i]).FileName??FindBook(g.Files[i]).Title)+"\nDrag to reorder or right-click for move options.");list.Invalidate();}};
  list.MouseLeave+=delegate{hot=-1;list.Invalidate();};
  list.MouseDown+=(s,e)=>{
  int i=first+e.Y/32;
@@ -347,7 +350,7 @@ partial class Folio:Form,IMessageFilter{
  Item(menu,"Move to bottom",()=>{scroll(last);ReorderFile(g,i,g.Files.Count-1);});
  menu.Items[0].Enabled=menu.Items[2].Enabled=i>0;
  menu.Items[1].Enabled=menu.Items[3].Enabled=i<g.Files.Count-1;
- if(state.Current!=null&&g.Files[i]!=state.Current)Item(menu,"Open side by side",()=>{var id=g.Files[i];if(!state.Tabs.Contains(id)){FindBook(id).Group=g.Id;g.Folded=false;}StartSplit(id);});
+ if(state.Current!=null&&g.Files[i]!=state.Current&&!(FindBook(g.Files[i]).IsList&&Active.book!=null&&Active.book.IsList))Item(menu,"Open side by side",()=>{var id=g.Files[i];if(!state.Tabs.Contains(id)){FindBook(id).Group=g.Id;g.Folded=false;}StartSplit(id);});
  menu.Closed+=delegate{BeginInvoke(new Action(menu.Dispose));};menu.Show(list,e.Location);return;}
  if(e.Button!=MouseButtons.Left)return;
  if(e.X>=212&&last>0){scrolling=true;list.Capture=true;grabY=e.Y>=top()&&e.Y<top()+thumb?e.Y-top():thumb/2;scroll((e.Y-grabY)*last/Math.Max(1,list.Height-thumb));return;}
@@ -525,11 +528,12 @@ partial class Folio:Form,IMessageFilter{
  if(!source.Files.TryGetValue(g,out from))from=new List<string>();
  if(!target.Files.TryGetValue(g,out to))to=new List<string>();
  RestoreOrder(g.Files,to,from);
+ g.Files.RemoveAll(id=>FindBook(id)==null);
  if(created&&!forward&&g.Files.Count==0){state.Groups.Remove(g);if(expanded==g)expanded=null;}
  else if(target.Folded.ContainsKey(g)&&(created||before.Folded[g]!=after.Folded[g]))g.Folded=target.Folded[g];
  }
  foreach(var id in changed){
- var b=FindBook(id);string group=target.Membership[id];
+ var b=FindBook(id);if(b==null)continue;string group=target.Membership[id];
  if(b.Group!=source.Membership[id])continue;
  bool valid=String.IsNullOrEmpty(group)||state.Groups.Any(g=>g.Id==group&&g.Files.Contains(id));
  b.Group=valid?group:"";
@@ -686,7 +690,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  int limit=Math.Min(325,strip.Width),lines=1;
  if(lastLimit!=limit){titles.Clear();lastLimit=limit;}
  foreach(var key in shown){
- string name=key.StartsWith("#")?Header(key).Name:Path.GetFileName(FindBook(key).FileName);
+ string name=key.StartsWith("#")?Header(key).Name:FindBook(key).Caption;
  int padding=key.StartsWith("#")?28:68;
  string old;
  if(!titles.ContainsKey(key)||!captions.TryGetValue(key,out old)||old!=name){
@@ -769,7 +773,8 @@ Item(m,"Add PDFs…",()=>Pick(g));
  var r=new Rectangle(x+1,6,w-2,strip.Height-2);
  if(current||hover==i)Round(a,r,current?Color.FromArgb(50,50,50):Color.FromArgb(32,32,32),16);
  else using(var p=new Pen(Color.FromArgb(68,68,68)))a.DrawLine(p,x+w-1,15,x+w-1,strip.Height-13);
- Glyph(a,"\uEA90",x+3,Color.FromArgb(255,114,112));
+ if(FindBook(key).IsList)Glyph(a,"\uE73A",x+3,accent);
+ else Glyph(a,"\uEA90",x+3,Color.FromArgb(255,114,112));
  DrawName(a,key,x+30,w-61,current?Color.White:ForeColor,false);
  int cx=x+w-16,cy=strip.Height/2+2;
  if(hover==i&&overX&&!moving)Round(a,new Rectangle(cx-11,cy-11,22,22),Color.FromArgb(81,81,81),10);
@@ -820,7 +825,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  }
  void TabMenu(string id){
  ShowOptions(strip,m=>{
- if(id!=state.Current)Item(m,"Open side by side",()=>StartSplit(id));
+ if(id!=state.Current&&!(FindBook(id).IsList&&Active.book!=null&&Active.book.IsList))Item(m,"Open side by side",()=>StartSplit(id));
  else Item(m,SplitOn?"Exit split view":"Split view...",ChooseSplit);
  Item(m,"Move left    Ctrl+Shift+PgUp",()=>Nudge(id,-1));
  Item(m,"Move right    Ctrl+Shift+PgDn",()=>Nudge(id,1));
@@ -861,7 +866,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  if(!moving){moving=true;tip.SetToolTip(strip,null);strip.Cursor=Cursors.Hand;}
  slide.Enabled=e.X<24||e.X>strip.Width-24;Target(e.X);return;}
  int i=IndexAt(e.X);bool h=i>=0&&Relative(e.X)>=Slot(i)-29;if(i==hover&&overX==h)return;overX=h;hover=i;strip.Invalidate();
- tip.SetToolTip(strip,i<0?null:Header(shown[i])!=null?"Click to fold, drag to move, or right-click to rename.":FindBook(shown[i]).FileName+"\nShift + drag to reorder. Drag onto another tab to group.");
+ tip.SetToolTip(strip,i<0?null:Header(shown[i])!=null?"Click to fold, drag to move, or right-click to rename.":(FindBook(shown[i]).FileName??FindBook(shown[i]).Title)+"\nShift + drag to reorder. Drag onto another tab to group.");
  };
  strip.MouseUp+=(s,e)=>{
  string id=pressed;bool drag=moving;int i=IndexAt(e.X);
@@ -1005,7 +1010,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  Button list=null;list=IconButton("\uE70D","All open tabs",()=>ShowOptions(list,m=>{
  ReopenItem(m);
  Item(m,"Group all tabs",()=>NewSubject(true));
- foreach(string id in state.Tabs)Item(m,Path.GetFileName(FindBook(id).FileName).Replace("&","&&"),()=>Switch(id));}));
+ foreach(string id in state.Tabs)Item(m,FindBook(id).Caption.Replace("&","&&"),()=>Switch(id));}));
  splitButton=Btn("Split",68,ChooseSplit);splitButton.Top=5;splitButton.BackColor=Color.FromArgb(38,38,38);splitButton.ForeColor=accent;
  tip.SetToolTip(splitButton,"Read two files side by side  (Ctrl+Shift+S)");
  notesButton=Btn("Notes",72,ToggleNotes);notesButton.Top=5;notesButton.ForeColor=accent;notesButton.BackColor=splitButton.BackColor;
@@ -1117,7 +1122,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  void UpdateTitle(){
  if(paneTitle==null)return;
  paneTitle.Visible=Root.SplitOn;
- paneTitle.Text=book==null?"":Path.GetFileName(book.FileName);
+ paneTitle.Text=book==null?"":book.Caption;
  paneTitle.BackColor=Active==this?Root.select:Color.FromArgb(31,31,31);
  paneTitle.ForeColor=Active==this?Color.White:Color.Silver;
  Root.tip.SetToolTip(paneTitle,book==null?null:book.FileName);
@@ -1144,8 +1149,8 @@ Item(m,"Add PDFs…",()=>Pick(g));
  if(book==null){Pick(null);return;}
  ShowOptions(splitButton,m=>{
  Item(m,"Browse for another file...",BrowseSecond);
- foreach(string id in state.Tabs)if(id!=book.Id){
- var b=FindBook(id);Item(m,Path.GetFileName(b.FileName).Replace("&","&&"),()=>StartSplit(id));
+ foreach(string id in state.Tabs)if(id!=book.Id&&(!book.IsList||!FindBook(id).IsList)){
+ var b=FindBook(id);Item(m,b.Caption.Replace("&","&&"),()=>StartSplit(id));
  m.Items[m.Items.Count-1].ToolTipText=b.FileName;
  }
  });
@@ -1161,10 +1166,11 @@ Item(m,"Add PDFs…",()=>Pick(g));
  void StartSplit(string id){
  if(FindBook(id)==null||id==state.Current)return;
  if(!state.Tabs.Contains(id))state.Tabs.Add(id);
+ if(Active.book!=null&&Active.book.IsList&&FindBook(id).IsList){Switch(id);return;}
  if(book==null){Switch(id);return;}
  if(partner==null){partner=new Folio(this);partner.AttachReader(panes.Panel2);partner.WireReader();}
  if(!SplitOn){
- panes.Panel2Collapsed=false;panes.SplitterDistance=Math.Max(1,(panes.ClientSize.Width-panes.SplitterWidth)/2);
+ tools.Visible=true;panes.Panel2Collapsed=false;panes.SplitterDistance=Math.Max(1,(panes.ClientSize.Width-panes.SplitterWidth)/2);
  splitButton.Text="Unsplit";splitButton.BackColor=select;
  tip.SetToolTip(splitButton,"Return to the focused file  (Ctrl+Shift+S)");
  }
@@ -1180,6 +1186,7 @@ Item(m,"Add PDFs…",()=>Pick(g));
  UpdateTitle();Switch(keep);UpdateToolbar();canvas.Focus();
  }
  void Switch(string id){
+ if(SplitOn&&taskView!=null&&id!=null&&FindBook(id)!=null&&FindBook(id).IsList)ActivatePane(taskView);
  if(SplitOn&&id!=null){
  if(book!=null&&book.Id==id){ActivatePane(this);Bars();return;}
  if(partner.book!=null&&partner.book.Id==id){ActivatePane(partner);Bars();return;}
@@ -1196,12 +1203,17 @@ Item(m,"Add PDFs…",()=>Pick(g));
  if(engine!=null&&book!=null&&id==book.Id&&state.Books.Contains(book)){
  if(Active==this){state.Current=id;Root.Text=book.Title+"  -  Folio";UpdateToolbar();}
  Root.Bars();Root.Persist();return;}
+ if(Root.taskView==this){
+ Root.CurrentList.Scroll=Root.taskOffset;
+ if(id==null||FindBook(id)==null||!FindBook(id).IsList)Root.ReturnTasksToNotes();
+ }
  Finish();int token=++version;if(Active==this)state.Current=id;book=FindBook(id);
  ReleaseText();ClearTiles();count=0;
  var old=engine;engine=null;
  if(old!=null){Retire(old);GC.Collect();}
  message=book==null?"":"Opening…";UpdateTitle();if(Active==this)Root.Text=book==null?"Folio":book.Title+"  —  Folio";
- Root.Bars();Root.Persist();RefreshView();if(book==null)return;
+ if(book!=null&&book.IsList){message="";Root.ShowTaskPage(this,book);}
+ Root.Bars();Root.Persist();RefreshView();if(book==null||book.IsList)return;
  var next=new Engine();
  try{
  await next.Open(book.FileName);
@@ -1584,9 +1596,21 @@ Item(m,"Add PDFs…",()=>Pick(g));
  protected override bool ProcessCmdKey(ref Message msg,Keys k){
  if(k==(Keys.Control|Keys.Shift|Keys.T)){ReopenClosed();return true;}
  if(k==(Keys.Control|Keys.N)){ToggleNotes();return true;}
+ if(taskView!=null && taskSection.ContainsFocus){
+ if(k==(Keys.Control|Keys.W)){CloseTabs(new[]{taskView.book.Id});return true;}
+ if(k==Keys.F6&&SplitOn){ActivatePane(Active==this?partner:this);Active.canvas.Focus();return true;}
+ if(k==(Keys.Control|Keys.Tab)){Switch(state.Tabs[(state.Tabs.IndexOf(taskView.book.Id)+1)%state.Tabs.Count]);return true;}
+ if(k==(Keys.Control|Keys.O)){Pick(null);return true;}
+ if(k==(Keys.Control|Keys.Shift|Keys.S)){ChooseSplit();return true;}
+ if(k==Keys.Escape){taskView.canvas.Focus();return true;}
+ return base.ProcessCmdKey(ref msg,k);
+ }
  if(noteDock.ContainsFocus){
  if(k==Keys.Escape){Active.canvas.Focus();return true;}
  return base.ProcessCmdKey(ref msg,k);
+ }
+ if(k==(Keys.Control|Keys.V)&&Active==taskView&&taskView!=null&&!page.Focused&&Clipboard.ContainsText()){
+ draft.Focus();draft.Paste();return true;
  }
  if(k==(Keys.Control|Keys.V)&&!page.Focused){
  try{PasteFiles(Clipboard.GetDataObject());}catch(Exception ex){MessageBox.Show(this,ex.Message,"Unable to paste");}
@@ -2001,6 +2025,8 @@ Item(m,"Add PDFs…",()=>Pick(g));
  try{
  #if TEST
  if(args.Contains("--reader-tools")){await CheckReaderTools();Close();return;}
+ if(args.Contains("--task-restart")){CheckTaskRestart();Close();return;}
+ if(args.Contains("--task-tabs")){await CheckTaskTabs();Close();return;}
  if(args.Contains("--lists")){CheckLists();Close();return;}
  if(args.Contains("--tasks")){CheckTasks();Close();return;}
  if(args.Contains("--selection")){await CheckSelection();Close();return;}
@@ -2236,14 +2262,13 @@ Item(m,"Add PDFs…",()=>Pick(g));
 
 
 partial class Folio{
- readonly Panel noteDock=new Panel{Dock=DockStyle.Right,Width=330,Visible=false};
+ readonly Panel noteDock=new Panel{Dock=DockStyle.Right,Width=386,Visible=false};
  readonly Splitter noteDivider=new Splitter{Dock=DockStyle.Right,Width=5,Visible=false,MinSize=274,MinExtra=288,BackColor=Color.FromArgb(60,65,73)};
  readonly Timer noteTimer=new Timer{Interval=450};
  readonly Color paper=Color.FromArgb(24,26,30),ink=Color.FromArgb(235,238,243);
  Notebook notebook;
  Panel notePanel,taskRows,taskViewport;
  NoteRail noteRail,taskRail;
- const int TaskHeight=37;
  // The editor works in wrapped lines. The checklist moves in pixels.
  int FirstLine(){return (int)SendMessage(editor.Handle,0xCE,IntPtr.Zero,IntPtr.Zero);}
  int LineCount(){return (int)SendMessage(editor.Handle,0xBA,IntPtr.Zero,IntPtr.Zero);}
@@ -2257,28 +2282,20 @@ partial class Folio{
  SendMessage(editor.Handle,0xB6,IntPtr.Zero,(IntPtr)(line-FirstLine()));
  noteRail.Invalidate();
  }
- void LayoutTasks(){
- taskRail.Go(taskOffset);
- DisplayTasks(false);
- }
- void RevealTask(Control row){
- if(renderingTasks)return;
- int top=firstTask*TaskHeight+row.Top;
- if(top<taskOffset)taskRail.Go(top);
- else if(top+row.Height>taskOffset+taskViewport.Height)taskRail.Go(top+row.Height-taskViewport.Height);
- }
  [DllImport("user32.dll")]static extern IntPtr WindowFromPoint(Point point);
  bool IMessageFilter.PreFilterMessage(ref Message m){
- if(m.Msg!=0x20A||!notePanel.Visible||!notePanel.Enabled)return false;
+ if(taskView!=null&&SplitOn&&m.Msg==0x201&&taskSection.Contains(Control.FromChildHandle(m.HWnd)))ActivatePane(taskView);
+ if(m.Msg!=0x20A||(!notePanel.Visible&&!taskSection.Visible))return false;
  var point=new Point(unchecked((int)m.LParam.ToInt64()));
  var target=Control.FromChildHandle(WindowFromPoint(point));
  return RouteWheel(target,unchecked((short)(m.WParam.ToInt64()>>16)));
  }
  bool RouteWheel(Control target,int delta){
- if(target==null||!notePanel.Contains(target))return false;
+ if(target==null)return false;
  var list=taskSection;
- if(target==list||list.Contains(target))taskRail.Wheel(delta,TaskHeight);
- else noteRail.Wheel(delta,1);
+ if(target==list||list.Contains(target))taskRail.Wheel(delta,24);
+ else if(notePanel.Contains(target))noteRail.Wheel(delta,1);
+ else return false;
  return true;
  }
  sealed class NoteRail:Sheet{
@@ -2366,6 +2383,7 @@ partial class Folio{
  listPicker.AccessibleName="Switch list: "+CurrentList.Name;
  tip.SetToolTip(listPicker,"Switch list: "+CurrentList.Name);
  taskTitle.Text="To-do   "+CurrentList.Tasks.Count(t=>t.Done)+" / "+CurrentList.Tasks.Count;
+ if(progressLine!=null)progressLine.Invalidate();
  clearTasksButton.Enabled=CurrentList.Tasks.Count>0;
  }
  void ClearTasks(){
@@ -2377,25 +2395,8 @@ partial class Folio{
  ResetTasks(0);ChangeNotes();
  }
  void StyleTask(TextBox field,bool done){
- field.Font=done?completedTaskFont:notePanel.Font;
+ field.Font=done?completedTaskFont:taskFont;
  field.ForeColor=done?Color.DarkGray:ink;
- }
- void TaskRow(NoteTask task){
- var row=new Panel{Dock=DockStyle.Top,Height=TaskHeight,Padding=new Padding(0,4,0,4)};
- row.Enter+=delegate{RevealTask(row);};
- var check=new CheckBox{Dock=DockStyle.Left,Width=26,Checked=task.Done,AccessibleName="Complete "+task.Text};
- var field=NewTaskField("Edit task",task.Text);
- var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,5,0,0)};
- body.Controls.Add(field);
- StyleTask(field,task.Done);
- field.TextChanged+=delegate{ForgetPaste();task.Text=field.Text;check.AccessibleName="Complete "+task.Text;ChangeNotes();};
- check.CheckedChanged+=delegate{ForgetPaste();task.Done=check.Checked;StyleTask(field,task.Done);CountTasks();ChangeNotes();};
- var remove=NoteButton("×",30,()=>{
- if(MessageBox.Show(row.FindForm(),"Remove this task?","Folio",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
- draft.Focus();CurrentList.Tasks.Remove(task);ResetTasks(taskOffset);ChangeNotes();
- });
- remove.AccessibleName="Remove task";remove.ForeColor=Color.Silver;
- row.Controls.AddRange(new Control[]{body,check,remove});taskRows.Controls.Add(row);row.BringToFront();
  }
  void AddTask(){
  if(draft.Text.Trim().Length>0){
@@ -2406,15 +2407,19 @@ partial class Folio{
  }
  void BuildNotes(){
  notePanel=new Panel{Dock=DockStyle.Fill,BackColor=paper,Padding=new Padding(14,6,14,6),Font=Font};
- completedTaskFont=new Font(notePanel.Font,notePanel.Font.Style|FontStyle.Strikeout);
- notePanel.Disposed+=delegate{completedTaskFont.Dispose();};
+ taskMeasure.Font=taskFont;
+ completedTaskFont=new Font(taskFont,FontStyle.Strikeout);
+ listHeading=new Font("Segoe UI Semibold",22,GraphicsUnit.Pixel);
+ notePanel.Disposed+=delegate{taskMeasure.Dispose();taskFont.Dispose();completedTaskFont.Dispose();listHeading.Dispose();};
  var header=new Panel{Dock=DockStyle.Top,Height=40};
  var close=NoteButton("×",30,()=>{if(noteWindow!=null)noteWindow.Close();else ToggleNotes();});
  close.AccessibleName="Close notes";
  pop=NoteButton("Pop out",78,MoveNotes);
  header.Controls.AddRange(new Control[]{NoteLabel("Notes"),pop,close});
- var sections=new SplitContainer{Size=new Size(300,420),Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,SplitterDistance=226,SplitterWidth=5,BackColor=Color.FromArgb(52,56,63),Panel1MinSize=60,Panel2MinSize=159,TabStop=false};
- taskSection=sections.Panel2;
+ var sections=new SplitContainer{Size=new Size(300,420),Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,SplitterDistance=149,SplitterWidth=5,BackColor=Color.FromArgb(52,56,63),Panel1MinSize=60,Panel2MinSize=181,TabStop=false};
+ noteSections=sections;
+ taskSection=new Panel{Dock=DockStyle.Fill,BackColor=paper,Font=Font};
+ sections.Panel2.Controls.Add(taskSection);
  sections.Panel1.BackColor=sections.Panel2.BackColor=paper;
  sections.Panel1.Padding=new Padding(2,9,2,8);
  editor=NoteField("Notes",notebook.Text);editor.Multiline=true;editor.AcceptsReturn=true;
@@ -2435,11 +2440,16 @@ partial class Folio{
  taskHeader.Controls.AddRange(new Control[]{taskTitle,newList,clearTasksButton});
  var listBar=ListBar();
  CountTasks();
- var entry=new Panel{Dock=DockStyle.Top,Height=36,BackColor=select,Padding=new Padding(1)};
- var input=new Panel{Dock=DockStyle.Fill,Padding=new Padding(9,7,0,0),BackColor=paper};
+ progressLine=new Panel{Dock=DockStyle.Top,Height=3,BackColor=Color.FromArgb(45,51,60)};
+ progressLine.Paint+=DrawTaskProgress;
+ progressLine.Resize+=delegate{progressLine.Invalidate();};
+ var entry=new Panel{Dock=DockStyle.Top,Height=40,BackColor=select,Padding=new Padding(1)};
+ var input=new Panel{Dock=DockStyle.Fill,Padding=new Padding(9,8,3,2),BackColor=paper};
  draft=NewTaskField("New task",CurrentList.Draft);input.Controls.Add(draft);
  tip.SetToolTip(draft,"Type a task or paste a list (Ctrl+V)");
- draft.TextChanged+=delegate{CurrentList.Draft=draft.Text;ChangeNotes();};
+ draft.TextChanged+=delegate{CurrentList.Draft=draft.Text;ResizeDraft();ChangeNotes();};
+ draft.Resize+=delegate{ResizeDraft();};
+ taskSection.Resize+=delegate{ResizeDraft();};
  draft.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;AddTask();}};
  var add=NoteButton("+ Add",64,AddTask);add.BackColor=select;
  entry.Controls.AddRange(new Control[]{input,add});
@@ -2450,10 +2460,10 @@ partial class Folio{
  taskViewport.Controls.Add(taskRows);
  taskViewport.Resize+=delegate{LayoutTasks();};
  taskArea.Controls.AddRange(new Control[]{taskViewport,taskRail});
- sections.Panel2.Controls.AddRange(new Control[]{taskArea,entry,listBar,taskHeader});
+ taskSection.Controls.AddRange(new Control[]{taskArea,entry,listBar,taskHeader,progressLine});
  LayoutTasks();
  savedNote=NoteLabel("Local notebook");savedNote.ForeColor=Color.Silver;savedNote.Font=Font;
- var footer=new Panel{Dock=DockStyle.Bottom,Height=31};
+ var footer=taskFooter=new Panel{Dock=DockStyle.Bottom,Height=31,BackColor=paper};
  savedNote.Dock=DockStyle.Fill;
  undoPaste=NoteButton("Undo paste",139,UndoTaskPaste);undoPaste.Visible=false;
  footer.Controls.AddRange(new Control[]{savedNote,undoPaste});
@@ -2474,10 +2484,7 @@ partial class Folio{
  if(noteWindow.WindowState==FormWindowState.Minimized)noteWindow.WindowState=FormWindowState.Normal;
  noteWindow.Activate();editor.Focus();return;
  }
- if(notebook==null){
- try{notebook=Read<Notebook>("notebook");notebook.OpenLists();}catch(Exception ex){MessageBox.Show(this,"Cannot open notes. "+ex.Message);return;}
- BuildNotes();
- }
+ if(!EnsureNotebook())return;
  if(noteDock.Visible&&!FlushNotes())return;
  ShowDock(!noteDock.Visible);
  }

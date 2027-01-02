@@ -9,6 +9,8 @@ using System.Xml.Serialization;
 
 public class TaskList {
     public string Name = "My tasks";
+    public string Id = Guid.NewGuid().ToString("N");
+    internal int Scroll;
     public string Draft = "";
     public List<NoteTask> Tasks = new List<NoteTask>();
 }
@@ -92,13 +94,10 @@ sealed class TaskField : TextBox {
     public Func<string, bool> Import;
     public Func<string> ReadPaste = Clipboard.GetText;
 
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
-    static extern IntPtr SendMessage(IntPtr window, int message, IntPtr param, string text);
-
-    protected override void OnHandleCreated(EventArgs e) {
-        base.OnHandleCreated(e);
-        if (AccessibleName == "New task")
-            SendMessage(Handle, 0x1501, (IntPtr)1, "Add or paste tasks");
+    void DrawHint(Graphics g) {
+        string hint=Width<170 ? "Add or paste" : "Add or paste tasks";
+        TextRenderer.DrawText(g,hint,Font,ClientRectangle,Color.FromArgb(147,159,175),
+            TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
     }
     bool PasteTasks() {
         try { return Import(ReadPaste()); }
@@ -120,6 +119,9 @@ sealed class TaskField : TextBox {
     protected override void WndProc(ref Message msg) {
         if (msg.Msg == 0x302 && PasteTasks()) return;
         base.WndProc(ref msg);
+        if ((msg.Msg==0xF || msg.Msg==0x318) && AccessibleName=="New task" && TextLength==0) {
+            using (var g=msg.WParam==IntPtr.Zero ? CreateGraphics() : Graphics.FromHdc(msg.WParam)) DrawHint(g);
+        }
     }
 }
 
@@ -134,16 +136,20 @@ partial class Folio {
                 var target = list;
                 string name = list.Name.Replace("&", "&&");
                 Item(menu, (list == CurrentList ? "✓  " : "    ") + name + "   " +
-                    list.Tasks.Count(t => t.Done) + " / " + list.Tasks.Count, () => SwitchList(target));
+                    list.Tasks.Count(t => t.Done) + " / " + list.Tasks.Count, () => ChooseList(target));
             }
         });
     }
     void SwitchList(TaskList list) {
+        CurrentList.Scroll = taskOffset;
         draft.Focus();
         notebook.ActiveList = notebook.Lists.IndexOf(list);
-        draft.Text = list.Draft;
-        draft.SelectionStart = draft.TextLength;
-        ResetTasks(0);
+        renderingTasks=true;
+        try {
+            draft.Text = list.Draft;
+            draft.SelectionStart = draft.TextLength;
+        } finally { renderingTasks=false; }
+        ResetTasks(list.Scroll);
         ChangeNotes();
     }
     void NameList(bool create) {
@@ -158,9 +164,10 @@ partial class Folio {
         if (create) {
             var list = new TaskList { Name = name };
             notebook.Lists.Add(list);
-            SwitchList(list);
+            ChooseList(list);
         } else {
             CurrentList.Name = name;
+            UpdateListName(CurrentList);
             CountTasks();
             ChangeNotes();
         }
@@ -170,18 +177,23 @@ partial class Folio {
         if (MessageBox.Show(taskSection.FindForm(), "Delete \"" + CurrentList.Name + "\" and all its tasks and draft?",
             "Folio", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         int index = notebook.ActiveList;
+        var deleted = CurrentList;
+        var next = notebook.Lists[index+1 < notebook.Lists.Count ? index+1 : index-1];
+        SwitchList(next);
         notebook.Lists.RemoveAt(index);
-        SwitchList(notebook.Lists[Math.Min(index, notebook.Lists.Count - 1)]);
+        notebook.ActiveList = notebook.Lists.IndexOf(next);
+        RemoveListTab(deleted);
     }
     void ListOptions(Button more) {
         ShowOptions(more, menu => {
             Item(menu, "Rename list...", () => NameList(false));
             Item(menu, "Delete list...", DeleteList);
             menu.Items[1].Enabled = notebook.Lists.Count > 1;
+            if (taskView == null) Item(menu, "Open as tab", () => OpenTaskTab(CurrentList));
         });
     }
     Panel ListBar() {
-        var bar = new Panel { Dock = DockStyle.Top, Height = 36, Padding = new Padding(0,0,0,4) };
+        var bar = new Panel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(0,0,0,4) };
         listPicker = NoteButton("", 100, PickTaskList);
         listPicker.Dock = DockStyle.Fill;
         listPicker.AutoEllipsis = true;
@@ -192,13 +204,18 @@ partial class Folio {
         more = NoteButton("•••", 36, () => ListOptions(more));
         more.AccessibleName = "List options";
         tip.SetToolTip(more, "Rename or delete list");
-        bar.Controls.AddRange(new Control[] { listPicker, more });
+        openListButton = NoteButton("Open as tab", 108, () => OpenTaskTab(CurrentList));
+        tip.SetToolTip(openListButton, "Open this list in its own Folio tab");
+        bar.Controls.AddRange(new Control[] { listPicker, openListButton, more });
         return bar;
     }
 
     TaskField NewTaskField(string name, string text) {
         var field = new TaskField { AccessibleName = name, Text = text, BackColor = paper, ForeColor = ink,
             BorderStyle = BorderStyle.None, Dock = DockStyle.Fill, MaxLength = 0 };
+        field.Multiline = true;
+        field.WordWrap = true;
+        field.Font = taskFont;
         field.Import = value => ImportTasks(field, value);
         return field;
     }
@@ -212,7 +229,7 @@ partial class Folio {
         int start = CurrentList.Tasks.Count;
         CurrentList.Tasks.AddRange(items);
         draft.Focus();
-        ResetTasks(start * TaskHeight);
+        ResetTasks(0, start);
         pasteCount = items.Count;
         undoPaste.Text = "Undo paste (" + pasteCount + ")";
         undoPaste.Visible = true;
@@ -232,39 +249,271 @@ partial class Folio {
         ChangeNotes();
     }
 
-    // Keep a small window of controls even for thousands of pasted rows.
-    int firstTask, taskOffset;
-    int TaskExtent { get { return 6 + TaskHeight * CurrentList.Tasks.Count; } }
-    void ResetTasks(int offset) {
+    // Use the same Windows edit control for measuring and editing. Its line
+    // breaks differ from DrawText, particularly for long words and equations.
+    readonly TextBox taskMeasure = new TextBox { Multiline=true, WordWrap=true, BorderStyle=BorderStyle.None };
+    readonly Font taskFont = new Font("Segoe UI", 16, GraphicsUnit.Pixel);
+    const int TaskSides = 60, TaskGap = 24;
+    int firstTask, taskOffset, measuredWidth = -1;
+    int[] taskStarts = new int[] { 0 };
+    bool renderingTasks;
+    int TaskExtent { get { return 6 + taskStarts[taskStarts.Length-1]; } }
+    int TaskIndex(int y) {
+        int i = Array.BinarySearch(taskStarts, Math.Max(0,y));
+        return Math.Min(Math.Max(0, taskStarts.Length - 2), i < 0 ? ~i - 1 : i);
+    }
+    int MeasureTask(string text) {
+        taskMeasure.Text = text;
+        int lines = (int)SendMessage(taskMeasure.Handle, 0xBA, IntPtr.Zero, IntPtr.Zero);
+        return Math.Max(1,lines) * taskFont.Height + TaskGap;
+    }
+    void MeasureList() {
+        measuredWidth = taskViewport.ClientSize.Width;
+        taskMeasure.Width = Math.Max(32, measuredWidth - TaskSides);
+        var tasks = CurrentList.Tasks;
+        taskStarts = new int[tasks.Count+1];
+        for (int i=0; i<tasks.Count; ++i)
+            taskStarts[i+1] = taskStarts[i] + MeasureTask(tasks[i].Text);
+    }
+    void RemeasureRow(int index, TextBox field) {
+        int delta = MeasureTask(field.Text) - (taskStarts[index+1]-taskStarts[index]);
+        if (delta == 0) return;
+        for (int i=index+1; i<taskStarts.Length; ++i) taskStarts[i] += delta;
+        taskOffset = Math.Min(taskOffset, Math.Max(0, TaskExtent - taskViewport.Height));
+        DisplayTasks(false);
+        taskRail.Invalidate();
+    }
+    void ResetTasks(int offset, int revealIndex = -1) {
         ForgetPaste();
         CountTasks();
+        MeasureList();
+        if (revealIndex >= 0) offset = taskStarts[revealIndex];
         taskOffset = Math.Max(0, Math.Min(offset, TaskExtent - taskViewport.Height));
         DisplayTasks(true);
         taskRail.Invalidate();
     }
-    bool renderingTasks;
+    void LayoutTasks() {
+        if (renderingTasks || taskViewport.Width < 1) return;
+        if (measuredWidth != taskViewport.ClientSize.Width) {
+            int i = Math.Min(CurrentList.Tasks.Count,TaskIndex(taskOffset));
+            int within = taskOffset - taskStarts[i];
+            MeasureList();
+            taskOffset = taskStarts[i] + (i < CurrentList.Tasks.Count ?
+                Math.Min(within, taskStarts[i+1]-taskStarts[i]-1) : 0);
+        }
+        taskOffset = Math.Min(taskOffset, Math.Max(0,TaskExtent-taskViewport.Height));
+        DisplayTasks(false);
+        taskRail.Invalidate();
+    }
+    void RevealTask(Control row) {
+        if (renderingTasks) return;
+        int top = taskStarts[firstTask]+row.Top;
+        if (row.Height > taskViewport.Height) {
+            if (top >= taskOffset + taskViewport.Height || top + row.Height <= taskOffset) taskRail.Go(top-6);
+        } else if (top < taskOffset) taskRail.Go(top);
+        else if (top+row.Height > taskOffset+taskViewport.Height) taskRail.Go(top+row.Height-taskViewport.Height);
+    }
+    void RevealCaret(TextBox field, int index) {
+        if (!field.Focused || renderingTasks || field.IsDisposed) return;
+        int y = taskStarts[index]+6+TaskGap/2+field.GetPositionFromCharIndex(field.SelectionStart).Y;
+        if (y < taskOffset) taskRail.Go(y-6);
+        else if (y+taskFont.Height > taskOffset+taskViewport.Height)
+            taskRail.Go(y+taskFont.Height+6-taskViewport.Height);
+    }
+
+    // Retain a small buffer of rows on both sides of the visible range.
     void DisplayTasks(bool rebuild) {
         if (renderingTasks) return;
-        int visible = taskViewport.Height / TaskHeight + 2;
-        int capacity = Math.Max(60, visible + 32);
+        int top = TaskIndex(taskOffset), bottom = TaskIndex(taskOffset+taskViewport.Height);
         int total = CurrentList.Tasks.Count;
-        int top = taskOffset / TaskHeight;
-        if (rebuild || top < firstTask || Math.Min(total, top + visible) > firstTask + taskRows.Controls.Count) {
-            renderingTasks = true;
-            taskRows.SuspendLayout();
-            try {
+        renderingTasks = true;
+        taskRows.SuspendLayout();
+        try {
+            if (rebuild || top < firstTask || (total > 0 && bottom >= firstTask+taskRows.Controls.Count)) {
                 if (taskRows.ContainsFocus) draft.Focus();
-                firstTask = Math.Max(0, Math.Min(top - 16, total - capacity));
-                for (int i = taskRows.Controls.Count - 1; i >= 0; --i) taskRows.Controls[i].Dispose();
-                for (int i = firstTask; i < Math.Min(total, firstTask + capacity); ++i) TaskRow(CurrentList.Tasks[i]);
-            } finally {
-                taskRows.ResumeLayout(false);
-                renderingTasks = false;
+                int capacity = Math.Max(60, bottom-top+33);
+                firstTask = Math.Max(0, Math.Min(top-16, total-capacity));
+                for (int i=taskRows.Controls.Count-1; i>=0; --i) taskRows.Controls[i].Dispose();
+                for (int i=firstTask; i<Math.Min(total,firstTask+capacity); ++i) TaskRow(CurrentList.Tasks[i],i);
             }
+            int end = firstTask+taskRows.Controls.Count;
+            for (int i=firstTask; i<end; ++i)
+                taskRows.Controls[end-1-i].Height = taskStarts[i+1]-taskStarts[i];
+            taskRows.SetBounds(0,taskStarts[firstTask]-taskOffset,taskViewport.ClientSize.Width,
+                6+taskStarts[end]-taskStarts[firstTask]);
+        } finally {
+            taskRows.ResumeLayout(true);
+            renderingTasks = false;
         }
-        taskRows.SetBounds(0, firstTask * TaskHeight - taskOffset, taskViewport.ClientSize.Width,
-            6 + TaskHeight * taskRows.Controls.Count);
-        if (rebuild) taskRows.PerformLayout();
+    }
+
+    void TaskRow(NoteTask task, int index) {
+        var row = new Sheet { Dock=DockStyle.Top, Padding=new Padding(0,0,0,1), Height=taskStarts[index+1]-taskStarts[index] };
+        row.Enter += delegate { RevealTask(row); };
+        row.Paint += (s,e) => {
+            using (var pen = new Pen(Color.FromArgb(46,50,57)))
+                e.Graphics.DrawLine(pen,0,row.Height-1,row.Width,row.Height-1);
+        };
+        var check = new CheckBox { Width=30, Dock=DockStyle.Left, Checked=task.Done, CheckAlign=ContentAlignment.TopLeft,
+            Padding=new Padding(3,14,0,0), AccessibleName="Complete "+task.Text };
+        var body = new Panel { Dock=DockStyle.Fill, Padding=new Padding(0,10,0,8) };
+        var field = NewTaskField("Edit task",task.Text);
+        body.Controls.Add(field);
+        StyleTask(field,task.Done);
+        field.TextChanged += delegate {
+            ForgetPaste();
+            task.Text=field.Text;
+            check.AccessibleName="Complete "+task.Text;
+            RemeasureRow(index,field);
+            RevealCaret(field,index);
+            ChangeNotes();
+        };
+        field.KeyUp += delegate { RevealCaret(field,index); };
+        check.CheckedChanged += delegate {
+            ForgetPaste();task.Done=check.Checked;StyleTask(field,task.Done);CountTasks();ChangeNotes();
+        };
+        var remove=NoteButton("×",TaskSides-check.Width,()=>{
+            if (MessageBox.Show(row.FindForm(),"Remove this task?","Folio",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes) return;
+            draft.Focus();CurrentList.Tasks.Remove(task);ResetTasks(taskOffset);ChangeNotes();
+        });
+        remove.TextAlign=ContentAlignment.TopCenter;
+        remove.Padding=new Padding(0,7,0,0);
+        remove.AccessibleName="Remove task";remove.ForeColor=Color.FromArgb(149,159,173);
+        row.Controls.AddRange(new Control[]{body,check,remove});
+        taskRows.Controls.Add(row);
+        row.BringToFront();
+    }
+}
+
+partial class Folio {
+    SplitContainer noteSections;
+    Panel taskPage, taskFooter, progressLine;
+    Button openListButton;
+    Font listHeading;
+    Folio taskView;
+    bool restoreDock;
+
+    bool EnsureNotebook() {
+        if (notebook != null) return true;
+        try {
+            var data = Read<Notebook>("notebook");
+            data.OpenLists();
+            notebook = data;
+        } catch (Exception ex) {
+            MessageBox.Show(this,"Cannot open notes. "+ex.Message);
+            return false;
+        }
+        BuildNotes();
+        return true;
+    }
+    Book ListBook(TaskList list) {
+        return state.Books.Find(b=>b.ListId==list.Id);
+    }
+    void UpdateListName(TaskList list) {
+        var tab = ListBook(list);
+        if (tab == null) return;
+        tab.ListName = list.Name;
+        if (state.Current == tab.Id) Text = list.Name + "  —  Folio";
+        if (taskView != null) taskView.UpdateTitle();
+        sideKey=null; Bars(); Persist();
+    }
+    void ChooseList(TaskList list) {
+        if (taskView == null) SwitchList(list);
+        else OpenTaskTab(list);
+    }
+    void OpenTaskTab(TaskList list) {
+        // Commit newly assigned list IDs before the session refers to them.
+        ChangeNotes();
+        if (!FlushNotes()) return;
+        var tab = ListBook(list);
+        if (tab == null) {
+            tab = new Book { ListId=list.Id, ListName=list.Name };
+            state.Books.Add(tab);
+        }
+        if (!state.Tabs.Contains(tab.Id)) state.Tabs.Add(tab.Id);
+        if (WindowState==FormWindowState.Minimized) WindowState=FormWindowState.Normal;
+        Activate();
+        Switch(tab.Id);
+        draft.Focus();
+    }
+    void RemoveListTab(TaskList list) {
+        var tab = ListBook(list);
+        if (tab == null) return;
+        string id = tab.Id;
+        if (state.Tabs.Contains(id)) CloseCore(new HashSet<string>{id});
+        foreach (var group in state.Groups) group.Files.Remove(id);
+        foreach (var history in new[]{tabUndo,tabRedo}) {
+            foreach (var change in history) if(change.Closed!=null) change.Closed.Remove(id);
+            history.RemoveAll(c=>c.Closed!=null && c.Closed.Count==0);
+        }
+        state.Books.Remove(tab);
+        index.Clear();sideKey=null;Bars();Persist();
+    }
+    void ShowTaskPage(Folio view, Book tab) {
+        if (!EnsureNotebook()) return;
+        var list = notebook.Lists.Find(l=>l.Id==tab.ListId);
+        if (list == null) {
+            if(taskView==view) ReturnTasksToNotes();
+            view.message="This to-do list is no longer available.";
+            view.canvas.Invalidate();
+            return;
+        }
+        tab.ListName=list.Name;
+        if (taskPage==null) {
+            taskPage = new Panel { Dock=DockStyle.Fill, BackColor=paper };
+            taskPage.Resize += delegate {
+                int gutter=Math.Max(10, Math.Max(Math.Min(36,taskPage.Width/16),(taskPage.Width-820)/2));
+                taskPage.Padding=new Padding(gutter,taskPage.Height<480?8:26,gutter,10);
+            };
+        }
+        if (taskView==null) {
+            restoreDock=noteDock.Visible;
+            if (restoreDock) ShowDock(false);
+        }
+        taskView=view;
+        if (CurrentList!=list) SwitchList(list);
+        else list.Scroll=taskOffset;
+        noteSections.Panel2Collapsed=true;
+        view.canvas.Controls.Add(taskPage);
+        taskPage.BringToFront();
+        taskPage.Controls.AddRange(new Control[]{taskSection,taskFooter});
+        taskPage.Visible=true;
+        openListButton.Visible=false;
+        listPicker.Font=listHeading;
+        listPicker.Parent.Height=54;
+        LayoutTasks();
+        view.UpdateTitle();
+        tools.Visible=SplitOn;
+        CountTasks();
+    }
+    void ReturnTasksToNotes() {
+        if (taskView==null) return;
+        taskView=null;
+        taskPage.Visible=false;
+        noteSections.Panel2.Controls.Add(taskSection);
+        noteSections.Panel2Collapsed=false;
+        notePanel.Controls.Add(taskFooter);
+        taskFooter.SendToBack();
+        listPicker.Font=bold;
+        listPicker.Parent.Height=40;
+        openListButton.Visible=true;
+        tools.Visible=true;
+        if (restoreDock && noteWindow==null && !noteDock.Visible) ShowDock(true);
+        LayoutTasks();
+        restoreDock=false;
+        Active.canvas.Focus();
+    }
+    void DrawTaskProgress(object sender, PaintEventArgs e) {
+        int count=CurrentList.Tasks.Count;
+        if (count==0) return;
+        int width=(int)(progressLine.Width * (double)CurrentList.Tasks.Count(t=>t.Done) / count);
+        using (var brush=new SolidBrush(accent)) e.Graphics.FillRectangle(brush,0,0,width,progressLine.Height);
+    }
+    void ResizeDraft() {
+        if (!draft.IsHandleCreated || draft.Parent==null || draft.Parent.Parent==null) return;
+        int lines = (int)SendMessage(draft.Handle,0xBA,IntPtr.Zero,IntPtr.Zero);
+        int extra = Math.Min(3, Math.Max(0,lines-1))*draft.Font.Height;
+        draft.Parent.Parent.Height=40+Math.Min(extra,Math.Max(0,taskSection.Height-176));
     }
 }
 
@@ -340,6 +589,105 @@ partial class Folio {
         if (notebook.Lists.Single() != original || draft.Text != "Pending") throw new Exception("Delete list");
         Log("Create, rename, delete, Ctrl+V, Shift+Insert and native Paste OK");
         Log("Old tasks, multi-list save, drafts, floating and docked list paste, scoped clear and 3000 tasks OK");
+    }
+}
+#endif
+#if TEST
+partial class Folio {
+    TextBox FieldAt(int i) {
+        return taskRows.Controls[taskRows.Controls.Count-1-i+firstTask].Controls.OfType<Panel>().Single().Controls.OfType<TextBox>().Single();
+    }
+    void CheckWrap(int i) {
+        var field=FieldAt(i);
+        int lines=(int)SendMessage(field.Handle,0xBA,IntPtr.Zero,IntPtr.Zero);
+        int first=(int)SendMessage(field.Handle,0xCE,IntPtr.Zero,IntPtr.Zero);
+        if(!field.Multiline || !field.WordWrap || first!=0 || lines*field.Font.Height>field.Height)
+            throw new Exception("Clipped row "+i+" lines "+lines+" first "+first+" field "+field.Size+" font "+field.Font.Height+" width "+measuredWidth);
+    }
+    void TaskShot(Control c, string name) {
+        using(var pic=new Bitmap(c.Width,c.Height)){
+            c.DrawToBitmap(pic,c.ClientRectangle);
+            pic.Save("work/"+name+".png");
+        }
+    }
+    void CheckTaskRestart() {
+        Switch(state.Current);
+        if (book==null || !book.IsList || taskView!=this || CurrentList.Name!="Revision / practice" ||
+            !FieldAt(0).Text.StartsWith("Explain the significance") || !taskSection.Visible)
+            throw new Exception("List tab did not restore");
+        CheckWrap(0);
+        TaskShot(this,"restored470");
+        CloseTabs(new[]{book.Id});
+        ToggleNotes();
+        if (!CurrentList.Tasks.Single().Text.StartsWith("Explain")) throw new Exception("Missing after restart");
+        Log("Restored selected list tab after restarting and verified closed list in Notes");
+    }
+    async System.Threading.Tasks.Task CheckTaskTabs() {
+        Import(new[]{System.IO.Path.GetFullPath("work/Signals in time.pdf")},null);await Ready();
+        string pdf=book.Id;
+        ToggleNotes();
+        var first=CurrentList;
+        first.Name="Digital communication";
+        editor.Text="Module 4\r\n\r\nWork through the derivations first.";
+        string question="Explain the significance of a matched filter and show that the maximum output signal-to-noise ratio depends only on signal energy and noise power spectral density.";
+        ImportTasks(draft,"1. "+question+"\n2. Draw the block diagram of a coherent BPSK receiver and explain how it works.\n- [x] List the properties of a maximum-length sequence.\n4. Compare fast and slow frequency hopping with an example.");
+        await System.Threading.Tasks.Task.Delay(100);
+        taskRail.Go(0);
+        CheckWrap(0);
+        int narrow=FieldAt(0).Height;
+        if(narrow<80)throw new Exception("No wrap");
+        TaskShot(notePanel,"wrapped");
+        noteDock.Width=274;CheckWrap(0);
+        MoveNotes();CheckWrap(0);
+        MoveNotes();
+        openListButton.PerformClick();
+        await System.Threading.Tasks.Task.Delay(120);
+        if (!book.IsList || taskView!=this || !taskSection.Visible || tools.Visible || state.Tabs.Count!=2)throw new Exception("Task tab");
+        CheckWrap(0);
+        if(FieldAt(0).Height>=narrow)throw new Exception("No reflow");
+        TaskShot(this,"tab470");
+        string id=book.Id;
+        var saved=Read<Session>("session");
+        if(saved.Current!=id||saved.Books.Single(b=>b.Id==id).ListId!=Read<Notebook>("notebook").Current.Id)throw new Exception("Restore ID");
+        FieldAt(0).Text=question+" "+question+" "+new string('A',120);
+        CheckWrap(0);
+        FieldAt(0).Text=question;
+        CheckWrap(0);
+        draft.Text=question+question;
+        if (draft.Parent.Parent.Height<=40) throw new Exception("Draft not wrapping");
+        var second=new TaskList{Name="Revision / practice"};
+        notebook.Lists.Add(second);
+        ChooseList(second);
+        if(CurrentList!=second||state.Tabs.Count!=3||book.Title!=second.Name)throw new Exception("Second tab");
+        draft.Text="Solve problem 3";AddTask();
+        var other=book.Id;
+        Switch(id);CheckWrap(0);
+        if(CurrentList!=first||FieldAt(0).Text!=question||draft.Text!=question+question)throw new Exception("Lost list");
+        draft.Clear();
+        TestNameList(false,"Revision questions");
+        if(book.Title!=first.Name||captions[id]!=first.Name)throw new Exception("Tab rename");
+        Switch(pdf);await Ready();
+        if(!tools.Visible||!noteDock.Visible||!taskSection.Visible||CurrentList!=first)throw new Exception("Return to sidebar");
+        CheckWrap(0);
+        FieldAt(0).Text="Edited in notes";
+        openListButton.PerformClick();
+        if(state.Tabs.Count!=3||FieldAt(0).Text!="Edited in notes")throw new Exception("Duplicate tab");
+        CloseTabs(new[]{id});
+        if(!notebook.Lists.Contains(first))throw new Exception("Deleted on close");
+        ReopenClosed();
+        if(book.Id!=id||FieldAt(0).Text!="Edited in notes")throw new Exception("Reopen");
+        Switch(pdf);await Ready();
+        StartSplit(id);
+        if(taskView!=partner||!SplitOn||!taskSection.Visible)throw new Exception("Split list");
+        CheckWrap(0);
+        ActivatePane(partner);EndSplit(id);CheckWrap(0);
+        AnswerClearTasks(DialogResult.Yes,DeleteList);
+        if(state.Tabs.Contains(id)||FindBook(id)!=null||notebook.Lists.Contains(first))throw new Exception("Delete cleanup");
+        Switch(other);
+        if(CurrentList!=second||FieldAt(0).Text!="Solve problem 3")throw new Exception("Deleted wrong list");
+        FieldAt(0).Text=question;
+        FlushNotes();Persist();
+        Log("Wrapped questions, width changes, editing, list tabs, rename, reopen, restore IDs, split and delete OK");
     }
 }
 #endif

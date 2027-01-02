@@ -1,4 +1,4 @@
-Folio 4.6.0  |  Windows 10 and 11 x64
+Folio 4.7.0  |  Windows 10 and 11 x64
 
 If an old taskbar pin still shows a generic icon, unpin it and pin the new Folio.exe.
 Close any earlier version, extract the ZIP, and open Folio.exe. Keep your original files where they are. The reader uses the same local session and notes as Folio 2 and 3.
@@ -8,6 +8,9 @@ Notes and to-do lists
 Click Notes or press Ctrl+N to open the shared notebook beside the reader. Drag the left divider to resize it or the horizontal divider to adjust the task area. On narrow windows the library and notes take turns using the available space.
 Hover over Notes or To-do and use the wheel to scroll that section. When content overflows, drag the slim scrollbar or click above or below its handle to move one page. This works in both docked and floating notes.
 Type regular notes in the upper area. Your previous checklist and draft are in My tasks. Click + New list to create a named list. Click the list name to switch lists or use the three dots to rename or delete the current list. Folio remembers the last list you opened.
+Long questions wrap automatically as you type or resize the panel. Drag the horizontal divider up for more room. The blue progress bar shows the fraction of tasks completed.
+Click Open as tab next to the list name to work on the full list. This is the same list as in Notes. Use its name menu to open another list in a separate tab. Ctrl+W closes the tab and keeps the list in Notes. Ctrl+Shift+T reopens a closed tab. Open tabs return at the next launch.
+To work through questions beside a PDF, open the list as a tab and click Split to choose the PDF. You can display one list and one document together.
 Type a task in Add or paste tasks and press Enter or click + Add. Paste text with Ctrl+V or right-click and choose Paste. Each nonblank line becomes a task. Folio also separates inline bullets and consecutive numbered points such as 1) Read 2) Revise. Checked boxes such as [x] stay checked. A plain paragraph without list markers becomes one task.
 Use Undo paste in the footer to remove the last batch before you edit tasks, import again or switch lists. Pasting a list keeps your draft. Pasting a single unmarked line into existing text edits that text.
 Click a task to edit it, tick to cross it off or untick to reopen it. Use the small cross to remove one task. Clear all asks before removing tasks in the selected list only. It keeps your notes, other lists and current draft.
