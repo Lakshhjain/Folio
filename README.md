@@ -2,9 +2,15 @@
 
 A Windows PDF reader for studying. Keep a question paper on the left and your notes on the right. Scroll each PDF independently, mark up a passage, and come back to the same page tomorrow.
 
-**[Download Folio 4.9.0 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.9.0-Windows.zip)** | [Changes](#changes-in-490) | [User guide](Readme.txt)
+**[Download Folio 4.10.0 for Windows x64](https://github.com/Lakshhjain/Folio/raw/refs/heads/main/downloads/Folio-4.10.0-Windows.zip)** | [Changes](#changes-in-4100) | [User guide](Readme.txt)
 
 ![Folio comparing practice questions and highlighted digital communication notes in split view](docs/folio.png)
+
+## Changes in 4.10.0
+
+- The list tab and Notes share outlined checkboxes, more room for text and a flat background. Use **List menu** in a tab or **Menu** in Notes for list settings.
+- Right-click a task or heading to move it, insert a heading above it or remove it. Press **Shift+F10** in the editor for the same menu.
+- Scrolling keeps overlapping rows in place. Folio reuses measurements and formatted previews to reduce work when editing long lists.
 
 ## Changes in 4.9.0
 
@@ -15,9 +21,9 @@ A Windows PDF reader for studying. Keep a question paper on the left and your no
 
 ## Changes in 4.8.0
 
-- Choose **Notes → Open as tab** for a dark page with a large title, outlined checkboxes and wrapping text. Add tasks at the bottom. Click the title to switch lists or use its three-dot menu for list actions.
+- Choose **Notes → Open as tab** for a dark page with a large title, outlined checkboxes and wrapping text. Add tasks at the bottom. Click the title to switch lists or use **List menu** for list actions.
 - Choose **+ Heading** to add a heading or subheading. You can also paste lines starting with `# Today` or `## Top priorities`. Only tasks count toward progress.
-- Hover over a row and open its three-dot menu to insert a heading above it or remove that row. Removing a heading keeps the tasks underneath.
+- Right-click a row�s text to insert a heading above it or remove that row. Removing a heading keeps the tasks underneath.
 
 ## Changes in 4.7.0
 
@@ -27,7 +33,7 @@ A Windows PDF reader for studying. Keep a question paper on the left and your no
 
 ## Changes in 4.6.0
 
-- Press **Ctrl+N** and choose **+ New list**. Click the list name to switch, or use the three dots to rename or delete it. Your existing tasks and draft appear in **My tasks**.
+- Press **Ctrl+N** and choose **+ New list**. Click the list name to switch, or use **Menu** to rename or delete it. Your existing tasks and draft appear in **My tasks**.
 - Paste into **Add or paste tasks** with **Ctrl+V**. Each nonblank line becomes a task. Folio also splits inline bullets and consecutive numbered points. Markdown checkboxes such as `- [x] Read chapter 1` keep their completion state.
 - **Undo paste** removes the last batch before you change tasks or switch lists. **Clear all** applies only to the selected list. Each list remembers its own draft.
 

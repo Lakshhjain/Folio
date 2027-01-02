@@ -2474,6 +2474,7 @@ partial class Folio{
  taskViewport.MouseDown+=delegate{draft.Focus();};
  taskRows.MouseDown+=delegate{draft.Focus();};
  taskViewport.Resize+=delegate{LayoutTasks();};
+ taskViewport.VisibleChanged+=delegate{LayoutTasks();};
  taskArea.Controls.AddRange(new Control[]{taskViewport,taskRail});
  taskSection.Controls.AddRange(new Control[]{taskArea,entry,formatBar,listBar,taskHeader,progressLine});
  LayoutTasks();

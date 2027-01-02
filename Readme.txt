@@ -1,4 +1,4 @@
-Folio 4.9.0  |  Windows 10 and 11 x64
+Folio 4.10.0  |  Windows 10 and 11 x64
 
 If an old taskbar pin still shows a generic icon, unpin it and pin the new Folio.exe.
 Close any earlier version, extract the ZIP, and open Folio.exe. Keep your original files where they are. The reader uses the same local session and notes as Folio 2 and 3.
@@ -7,16 +7,16 @@ Notes and to-do lists
 
 Click Notes or press Ctrl+N to open the shared notebook beside the reader. Drag the left divider to resize it or the horizontal divider to adjust the task area. On narrow windows the library and notes take turns using the available space.
 Hover over Notes or To-do and use the wheel to scroll that section. When content overflows, drag the slim scrollbar or click above or below its handle to move one page. This works in both docked and floating notes.
-Type regular notes in the upper area. Your previous checklist and draft are in My tasks. Click + New list to create a named list. Click the list name to switch lists or use the three dots to rename or delete the current list. Folio remembers the last list you opened.
+Type regular notes in the upper area. Your previous checklist and draft are in My tasks. Click + New list to create a named list. Click the list name to switch lists or use Menu to rename or delete the current list. Folio remembers the last list you opened.
 Long questions wrap automatically as you type or resize the panel. Drag the horizontal divider up for more room. In Notes, the blue progress bar shows the fraction of tasks completed.
 Click Open as tab next to the list name to work on the full list. This is the same list as in Notes. Use its name menu to open another list in a separate tab. Ctrl+W closes the tab and keeps the list in Notes. Ctrl+Shift+T reopens a closed tab. Open tabs return at the next launch.
-In a list tab, click the title to switch lists. Use the three dots beside the title to create, rename, clear or delete a list. Add tasks at the bottom. The footer counts completed tasks.
-Choose + Heading to add a heading or subheading. In narrow panes, use H+ or the title menu. Click any heading to edit it. Hover over a row and click its three dots to insert a heading above it or remove the row. Removing a heading keeps the tasks below it.
+In a list tab, click the title to switch lists. Use List menu beside the title to create, rename, clear or delete a list. Add tasks at the bottom. The footer counts completed tasks.
+Choose + Heading to add a heading or subheading. In narrow panes, use H+ or the title menu. Click any heading to edit it. Right-click task or heading text to insert a heading above it or remove the row. Removing a heading keeps the tasks below it.
 Type or paste "# Today" for a heading or "## Top priorities" for a subheading, without the quotes. Put each heading on its own line. Headings also appear in Notes and do not count as tasks.
 To work through questions beside a PDF, open the list as a tab and click Split to choose the PDF. You can display one list and one document together.
 Type a task in Add or paste tasks and press Enter or click + Add. Paste text with Ctrl+V or right-click and choose Paste. Each nonblank line other than a heading becomes a task. Folio also separates inline bullets and consecutive numbered points such as 1) Read 2) Revise. Checked boxes such as [x] stay checked. A plain paragraph without list markers becomes one task.
 Use Undo paste in the footer to remove the last batch before you edit tasks, import again or switch lists. Pasting a list keeps your draft. Pasting a single unmarked line into existing text edits that text.
-Click a task to edit it, tick to cross it off or untick to reopen it. Use the small cross in Notes or the row menu in a tab to remove one task. Clear all asks before removing tasks and headings in the selected list only. It keeps your notes, other lists and current draft.
+Click a task to edit it, tick to cross it off or untick to reopen it. Right-click task text in Notes or a tab and choose Remove task to remove one task. Clear all asks before removing tasks and headings in the selected list only. It keeps your notes, other lists and current draft.
 Click Pop out for a separate window that stays available when the reader is minimized. Click Dock to bring it back. Closing the notes window hides it. Exiting Folio closes both windows.
 Folio saves this notebook automatically across all tabs in %LOCALAPPDATA%\FolioReader\notebook.xml. This plain text XML file is unencrypted. Nothing is added to the PDF.
 The main window now supports native taskbar minimization.

@@ -216,9 +216,22 @@ sealed class TaskTypesetter : IDisposable {
             foreach(var line in Lines)line(g,done);
         }
     }
+    // Measuring, painting, and toggling a row share the same immutable line layout.
+    readonly Dictionary<Tuple<string,Font,int>,Page> recent=new Dictionary<Tuple<string,Font,int>,Page>();
+    readonly Queue<Tuple<string,Font,int>> order=new Queue<Tuple<string,Font,int>>();
     public Page Layout(string source,Font font,int width) {
         if(string.IsNullOrEmpty(source)||source.Length>24000||source.IndexOfAny(markers)<0)return null;
-        try { return new Paragraph(this,font,Math.Max(12,width-10)).Build(source); }
+        var key=Tuple.Create(source,font,width);
+        Page result;
+        if(recent.TryGetValue(key,out result))return result;
+        try {
+            result=new Paragraph(this,font,Math.Max(12,width-10)).Build(source);
+            if(source.Length<=2048) {
+                if(order.Count>=96)recent.Remove(order.Dequeue());
+                recent[key]=result;order.Enqueue(key);
+            }
+            return result;
+        }
         catch(RegexMatchTimeoutException){return null;}
     }
 
@@ -469,7 +482,7 @@ partial class Folio {
             foreach(Control c in child.Controls)if(c is TaskField){c.Visible=true;c.Focus();return;}
     }
 
-    void WirePreview(TaskField field,Panel body,NoteTask task,int index,CheckBox check,Button action) {
+    void WirePreview(TaskField field,Panel body,NoteTask task,int index,CheckBox check) {
         TaskPreview preview=null;
         Action edit=delegate {field.Visible=true;field.Focus();};
         Action refresh=delegate {
@@ -487,8 +500,6 @@ partial class Folio {
                     field.Select(pos,0);
                     if(e.Button==MouseButtons.Right)field.ContextMenuStrip.Show(field,e.Location);
                 };
-                preview.MouseEnter+=delegate{if(documentMode)action.ForeColor=Color.Silver;};
-                preview.MouseLeave+=delegate{if(documentMode && body.Parent!=null && !body.Parent.ClientRectangle.Contains(body.Parent.PointToClient(Cursor.Position)))action.ForeColor=pagePaper;};
                 body.Controls.Add(preview);
                 preview.BringToFront();
             }
